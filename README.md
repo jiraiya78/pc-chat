@@ -28,7 +28,7 @@ PC-Chat is a small Windows app for sending text and files between two PCs on the
 - No phone, Mac or Linux version
 
 ## Use
-There is no download here yet, so build it (below). Then run `PC-Chat.exe` on both PCs, allow it on private networks if Windows Firewall asks, pick the other PC, click **Connect**, and accept on the other side. It is a single file with nothing to install.
+Download `PC-Chat.exe` from the [latest release](https://github.com/jiraiya78/pc-chat/releases/latest) and run it on both PCs, allow it on private networks if Windows Firewall asks, pick the other PC, click **Connect**, and accept on the other side. It is a single file with nothing to install. The file is not code-signed, so Windows SmartScreen may warn: choose **More info**, then **Run anyway**.
 
 ## FAQ
 **Is it free?** There is no charge. A licence for the source has not been chosen yet.

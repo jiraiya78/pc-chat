@@ -46,7 +46,7 @@ README.md       what the app is and how to build it
 - 1.2.0: bundled Inter and JetBrains Mono, larger text and window.
 - 1.2.1: fixed paste keeping only the first line (the box needs AcceptsReturn; AcceptsTab keeps tabs). Checked with a temporary in-app paste test.
 - 1.2.2: the received-files button started another PC-Chat when PC-Chat.exe sat in Downloads; folders are now opened with a trailing backslash.
-- 2026-12-22: source pushed to the private repo github.com/jiraiya78/pc-chat.
+- 2026-12-22: public repo github.com/jiraiya78/pc-chat, exe attached to releases. Commits use the GitHub no-reply address (set in the repo config).
 - 1.3.0: app icon, README screenshots and demo, LocalSend credit (no LocalSend code is used; name cleaning is from the owner's MinExplorer).
 - A file cut off by a dropped connection is not resumed; send it again.
 
