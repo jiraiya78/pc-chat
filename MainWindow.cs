@@ -9,23 +9,27 @@ using System.Windows.Threading;
 
 namespace PCChat;
 
+/// <summary>A stand-in identity for the demo recording: loopback only, its own folder, a made-up address.</summary>
+public sealed record Rig(string Name, string Folder, string ShownAddress);
+
 public sealed class MainWindow : Window
 {
     const int DefaultPort = 53400;
 
-    readonly Link? link;
+    internal readonly Link? link;
+    readonly Rig? rig;
     readonly Discovery? discovery;
-    readonly ComboBox address = new() { IsEditable = true, Height = 40 };
-    readonly Button connect = new() { Content = "Connect", MinWidth = 108, Margin = new Thickness(8, 0, 0, 0) };
+    internal readonly ComboBox address = new() { IsEditable = true, Height = 40 };
+    internal readonly Button connect = new() { Content = "Connect", MinWidth = 108, Margin = new Thickness(8, 0, 0, 0) };
     readonly TextBlock status = new() { FontSize = 13.5, TextWrapping = TextWrapping.Wrap };
     readonly System.Windows.Shapes.Ellipse dot = new() { Width = 8, Height = 8, Margin = new Thickness(0, 5, 7, 0), VerticalAlignment = VerticalAlignment.Top };
     readonly StackPanel history = new() { Margin = new Thickness(16, 14, 12, 6) };
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
-    readonly TextBox input = new() { AcceptsReturn = true, AcceptsTab = true, TextWrapping = TextWrapping.Wrap, MinHeight = 38, MaxHeight = 140, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(4, 9, 4, 6), VerticalContentAlignment = VerticalAlignment.Top };
+    internal readonly TextBox input = new() { AcceptsReturn = true, AcceptsTab = true, TextWrapping = TextWrapping.Wrap, MinHeight = 38, MaxHeight = 140, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(4, 9, 4, 6), VerticalContentAlignment = VerticalAlignment.Top };
     readonly CheckBox autoCopy = new() { Content = "Auto-copy received text" };
     readonly Button themeButton = IconButton("\uE708", "Switch between light and dark");
     readonly List<(FileItem Item, TextBlock Label, ProgressBar Bar)> moving = new();
-    readonly Grid layers = new();
+    internal readonly Grid layers = new();
     readonly DockPanel page = new();
     readonly StackPanel empty = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(30), IsHitTestVisible = false };
     Grid? dropHint, question;
@@ -34,8 +38,9 @@ public sealed class MainWindow : Window
     public static string DownloadFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "PC-Chat");
 
-    public MainWindow(bool offline = false)
+    public MainWindow(bool offline = false, Rig? rig = null)
     {
+        this.rig = rig;
         Title = $"PC-Chat {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)} — {Environment.MachineName}";
         Width = 640; Height = 800; MinWidth = 480; MinHeight = 500;
         SetResourceReference(FontFamilyProperty, "UiFont");
@@ -86,7 +91,9 @@ public sealed class MainWindow : Window
 
         try
         {
-            link = new Link(Environment.MachineName, DownloadFolder, DefaultPort);
+            link = rig == null
+                ? new Link(Environment.MachineName, DownloadFolder, DefaultPort)
+                : new Link(rig.Name, rig.Folder, 0, System.Net.IPAddress.Loopback);
         }
         catch (Exception ex)
         {
@@ -99,8 +106,9 @@ public sealed class MainWindow : Window
         link.TextReceived += text => Dispatcher.InvokeAsync(() => Received(text));
         link.FileAdded += item => Dispatcher.InvokeAsync(() => AddFile(item));
 
-        try { discovery = new Discovery(Environment.MachineName, link.Port); }
-        catch { } // the address can still be typed
+        if (rig == null)
+            try { discovery = new Discovery(Environment.MachineName, link.Port); }
+            catch { } // the address can still be typed
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         var ticks = 0;
@@ -214,7 +222,7 @@ public sealed class MainWindow : Window
         page.Children.Add(middle);
     }
 
-    void SwitchTheme()
+    internal void SwitchTheme()
     {
         // A picture of the old colours on top, faded away, makes the change gradual.
         Image? old = null;
@@ -234,7 +242,7 @@ public sealed class MainWindow : Window
         if (old != null) Theme.FadeOut(old, 320, () => layers.Children.Remove(old));
     }
 
-    void UpdateThemeIcon() => ((TextBlock)themeButton.Content).Text = Theme.Dark ? "\uE706" : "\uE708";
+    internal void UpdateThemeIcon() => ((TextBlock)themeButton.Content).Text = Theme.Dark ? "\uE706" : "\uE708";
 
     Grid Overlay(UIElement content)
     {
@@ -247,7 +255,7 @@ public sealed class MainWindow : Window
         return grid;
     }
 
-    void ShowDropHint(bool show)
+    internal void ShowDropHint(bool show)
     {
         if (show == (dropHint != null)) return;
         if (!show)
@@ -273,8 +281,7 @@ public sealed class MainWindow : Window
     internal async Task<bool> Ask(string name, string from)
     {
         if (question != null) return false;
-        Activate();
-        Flash();
+        if (rig == null) { Activate(); Flash(); }
         var answer = new TaskCompletionSource<bool>();
 
         var yes = new Button { Content = "Accept", MinWidth = 96, Margin = new Thickness(8, 0, 0, 0) };
@@ -335,7 +342,7 @@ public sealed class MainWindow : Window
         status.Text = message;
         if (message == "Not connected" || message.EndsWith("disconnected"))
         {
-            var mine = string.Join(", ", Discovery.LocalAddresses());
+            var mine = rig?.ShownAddress ?? string.Join(", ", Discovery.LocalAddresses());
             status.Text = $"{message} · this PC is {(mine.Length > 0 ? mine : "not on a network")}";
         }
         Theme.FadeIn(status, 250);
@@ -396,7 +403,7 @@ public sealed class MainWindow : Window
         }
     }
 
-    async void SendTyped()
+    internal async void SendTyped()
     {
         var text = input.Text;
         if (text.Length == 0 || link == null) return;
@@ -410,7 +417,7 @@ public sealed class MainWindow : Window
         }
     }
 
-    async void SendFiles(string[] paths)
+    internal async void SendFiles(string[] paths)
     {
         if (link is not { Connected: true }) { status.Text = "Not connected: connect first, then drop the files again."; return; }
         try { await Task.Run(() => link.SendPaths(paths)); }

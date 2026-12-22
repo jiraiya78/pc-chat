@@ -8,7 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>PC-Chat</AssemblyName>
     <RootNamespace>PCChat</RootNamespace>
-    <Version>1.2.2</Version>
+    <Version>1.3.0</Version>
+    <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,11 +1,13 @@
 # PC-Chat
 
-Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Current version **1.2.2**.
+Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Current version **1.3.0**.
 
 ## Commands
 - Build: `dotnet build -c Release`
 - Test (two links on loopback, about 30 s): `bin\Release\net11.0-windows\PC-Chat.exe --selftest <report.txt>` (exit code = failures)
 - Layout check: `PC-Chat.exe --shot <out.png> [dark] [ask]` renders the window with sample content (`ask` adds the connect card)
+- Demo media: `PC-Chat.exe --demo <frames dir>`, then `python tools/render_demo.py <frames dir>` (`--sheet` previews) writes `docs/`. Needs Pillow and PyAV: use `D:\AppDev\ArtAssetMaker\engine\ComfyUI_windows_portable\python_embeded\python.exe`.
+- Icon: `python tools/make_icon.py` writes `app.ico` and `docs/icon.png`.
 - Publish (bump `<Version>` in PCChat.csproj first):
   `dotnet publish PCChat.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish`
   A "GenerateBundle ... Manifest state" error means publish\PC-Chat.exe is running: close it first.
@@ -21,6 +23,10 @@ Theme.cs        light (desert brown) and dark colours, title bar, animations
 Link.cs         connection: TLS, framing, text, files, reconnect
 Fonts/          Inter (interface) and JetBrains Mono (messages, typing), OFL, copied from PDFCraft-MAA
 Discovery.cs    finds other PC-Chat windows by UDP broadcast
+Demo.cs         scripted two-window recording for the README
+app.ico         app icon (chat bubble)
+tools/          make_icon.py, render_demo.py
+docs/           README screenshots, demo.gif, demo.mp4, icon.png
 publish/        PC-Chat.exe, the single file to copy to each PC (not in git)
 README.md       what the app is and how to build it
 ```
@@ -41,9 +47,10 @@ README.md       what the app is and how to build it
 - 1.2.1: fixed paste keeping only the first line (the box needs AcceptsReturn; AcceptsTab keeps tabs). Checked with a temporary in-app paste test.
 - 1.2.2: the received-files button started another PC-Chat when PC-Chat.exe sat in Downloads; folders are now opened with a trailing backslash.
 - 2026-12-22: source pushed to the private repo github.com/jiraiya78/pc-chat.
+- 1.3.0: app icon, README screenshots and demo, LocalSend credit (no LocalSend code is used; name cleaning is from the owner's MinExplorer).
 - A file cut off by a dropped connection is not resumed; send it again.
 
 ## Todo
-- [ ] User to try 1.2.2 on both PCs
+- [ ] User to try 1.3.0 on both PCs
 - [x] Professional UI, dark mode, desert brown light mode, transitions, default explorer
 - [x] Connection, text, files and folders both ways, auto-reconnect, discovery, single-file publish

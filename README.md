@@ -1,17 +1,43 @@
+<img src="docs/icon.png" width="72" alt="PC-Chat icon: a chat bubble on a brown tile">
+
 # PC-Chat
 
-A small Windows app for two PCs on the same network: one connection that stays open until you disconnect, with text and files going both ways.
+PC-Chat is a small Windows app for sending text and files between two PCs on the same local network, over one connection that stays open until you disconnect.
 
-- Copy and paste text between PCs, including multi-line text and tabs
-- Drag, paste or pick files and folders to send them; received files go to `Downloads\PC-Chat`
+![PC-Chat demo: two windows connect, send multi-line text and files, then switch to the dark theme](docs/demo.gif)
+
+[Watch the demo as MP4](docs/demo.mp4) (26 seconds, no sound)
+
+## Features
+- Copy and paste text between PCs, including many lines, tabs and indentation
+- Drag, paste or pick files and folders to send them, in either direction; received files go to `Downloads\PC-Chat`
 - Finds the other PC automatically, and reconnects if the network drops
-- Encrypted connection, and the receiving PC has to accept it
-- Light (desert brown) and dark themes
+- Encrypted connection that the receiving PC has to accept
+- Desert brown light theme and a dark theme
+
+## Screenshots
+![Light theme: text and files sent between two PCs](docs/chat-light.png)
+![Dark theme: the same conversation](docs/chat-dark.png)
+![The receiving PC is asked to accept the connection](docs/connect.png)
+
+## Requirements and limits
+- Two Windows 64-bit PCs on the same local network (developed and used on Windows 11)
+- One connection at a time: two PCs, not a group
+- A file interrupted by a dropped connection is not resumed; send it again
+- The first connection does not verify the other PC's identity, so use it on a network you trust, not public Wi-Fi
+- No phone, Mac or Linux version
 
 ## Use
-Run `PC-Chat.exe` on both PCs, allow it on private networks if Windows Firewall asks, pick the other PC and click **Connect**, then accept on the other side.
+There is no download here yet, so build it (below). Then run `PC-Chat.exe` on both PCs, allow it on private networks if Windows Firewall asks, pick the other PC, click **Connect**, and accept on the other side. It is a single file with nothing to install.
 
-The connection does not verify the other PC's identity on first connect. Use it on a network you trust.
+## FAQ
+**Is it free?** There is no charge. A licence for the source has not been chosen yet.
+
+**Does it send my data anywhere?** No. It connects the two PCs directly on your network, with no account, server or telemetry.
+
+**Does it work with the LocalSend app?** No. PC-Chat only talks to PC-Chat.
+
+**What else could I use?** [LocalSend](https://github.com/localsend/localsend) sends files and text between many kinds of devices, including phones, one transfer at a time. Mouse Without Borders in Microsoft PowerToys shares one clipboard, mouse and keyboard between Windows PCs.
 
 ## Build
 Needs the .NET 11 SDK.
@@ -20,5 +46,6 @@ Needs the .NET 11 SDK.
 dotnet publish PCChat.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
 ```
 
-## Fonts
-Inter and JetBrains Mono are bundled under the SIL Open Font License; see `Fonts/`.
+## Credits
+- [LocalSend](https://github.com/localsend/localsend) is the project that led to this one. PC-Chat contains no LocalSend code, does not use its protocol, and is not affiliated with it.
+- [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) are bundled under the SIL Open Font License; see `Fonts/`.

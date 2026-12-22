@@ -53,8 +53,12 @@ public static class Theme
         }
     }
 
+    /// <summary>Off for the demo recording, so it doesn't change the user's choice.</summary>
+    public static bool Persist { get; set; } = true;
+
     public static void Save()
     {
+        if (!Persist) return;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(SettingFile)!);

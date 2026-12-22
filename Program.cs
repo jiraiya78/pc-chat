@@ -15,6 +15,7 @@ public static class Program
     {
         if (args is ["--selftest", var report]) return SelfTest(report).GetAwaiter().GetResult();
         var app = new Application();
+        if (args is ["--demo", var frames]) return Demo.Record(app, frames);
         if (args is ["--shot", var png, .. var options]) return Shot(app, png, options);
         Theme.Load(app);
         app.Run(new MainWindow());
