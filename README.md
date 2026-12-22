@@ -31,7 +31,7 @@ PC-Chat is a small Windows app for sending text and files between two PCs on the
 Download `PC-Chat.exe` from the [latest release](https://github.com/jiraiya78/pc-chat/releases/latest) and run it on both PCs, allow it on private networks if Windows Firewall asks, pick the other PC, click **Connect**, and accept on the other side. It is a single file with nothing to install. The file is not code-signed, so Windows SmartScreen may warn: choose **More info**, then **Run anyway**.
 
 ## FAQ
-**Is it free?** There is no charge. A licence for the source has not been chosen yet.
+**Is it free?** Yes. PC-Chat is free and open source under the GPL-3.0.
 
 **Does it send my data anywhere?** No. It connects the two PCs directly on your network, with no account, server or telemetry.
 
@@ -45,6 +45,9 @@ Needs the .NET 11 SDK.
 ```powershell
 dotnet publish PCChat.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
 ```
+
+## Licence
+Copyright (C) 2026 jiraiya78. Licensed under the [GNU General Public License v3.0](LICENSE). The bundled fonts keep their own SIL Open Font License.
 
 ## Credits
 - [LocalSend](https://github.com/localsend/localsend) is the project that led to this one. PC-Chat contains no LocalSend code, does not use its protocol, and is not affiliated with it.

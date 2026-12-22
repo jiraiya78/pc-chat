@@ -24,6 +24,7 @@ Link.cs         connection: TLS, framing, text, files, reconnect
 Fonts/          Inter (interface) and JetBrains Mono (messages, typing), OFL, copied from PDFCraft-MAA
 Discovery.cs    finds other PC-Chat windows by UDP broadcast
 Demo.cs         scripted two-window recording for the README
+LICENSE         GPL-3.0
 app.ico         app icon (chat bubble)
 tools/          make_icon.py, render_demo.py
 docs/           README screenshots, demo.gif, demo.mp4, icon.png
@@ -32,6 +33,7 @@ README.md       what the app is and how to build it
 ```
 
 ## Decisions
+- Licence: GPL-3.0 (`LICENSE`), chosen by the owner; bundled fonts stay under OFL.
 - Own protocol over one TLS TCP socket (port 53400, TCP and UDP). LocalSend's protocol is one request per transfer, so it can't hold an open two-way session; PC-Chat does not talk to the LocalSend app.
 - File-name cleaning and adapter filtering come from `D:\AppDev\MinExplorer\LocalSend`.
 - Incoming connections need a Yes on the receiving PC. The certificate is made fresh each run and not verified on first connect (so no protection against an active attacker on the LAN); it is pinned for reconnects.
