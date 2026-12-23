@@ -1,0 +1,7 @@
+# PC-Chat
+
+> PC-Chat is a free, open-source (GPL-3.0) app for Windows 64-bit and Android 11+ that sends text and files directly between devices on the same local network. No account or server. Version 1.4.2.
+
+- One connection at a time; no iPhone, Mac or Linux version; not compatible with the LocalSend app.
+- [Website and downloads](https://jiraiya78.github.io/pc-chat/)
+- [Source code](https://github.com/jiraiya78/pc-chat)

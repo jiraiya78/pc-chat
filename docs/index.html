@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PC-Chat: send text and files between Windows PCs and Android over your network</title>
+<meta name="description" content="PC-Chat is a free, open-source app for Windows and Android that sends text and files between your devices on the same local network. No account, no cloud.">
+<link rel="canonical" href="https://jiraiya78.github.io/pc-chat/">
+<link rel="icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="PC-Chat: text and files between PCs and Android phones">
+<meta property="og:description" content="Free, open-source chat and file transfer over your own network, for Windows and Android.">
+<meta property="og:url" content="https://jiraiya78.github.io/pc-chat/">
+<meta property="og:image" content="https://jiraiya78.github.io/pc-chat/chat-light.png">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"SoftwareApplication","name":"PC-Chat","softwareVersion":"1.4.2","applicationCategory":"UtilitiesApplication","operatingSystem":"Windows 64-bit, Android 11 or later","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/gpl-3.0.html","url":"https://jiraiya78.github.io/pc-chat/","downloadUrl":"https://github.com/jiraiya78/pc-chat/releases/latest"},
+{"@type":"FAQPage","mainEntity":[
+{"@type":"Question","name":"Is PC-Chat free?","acceptedAnswer":{"@type":"Answer","text":"Yes. PC-Chat is free and open source under the GPL-3.0."}},
+{"@type":"Question","name":"Does it send my data anywhere?","acceptedAnswer":{"@type":"Answer","text":"No. Your devices connect directly over your own network, with no account, server or telemetry."}},
+{"@type":"Question","name":"Does it work over the internet or mobile data?","acceptedAnswer":{"@type":"Answer","text":"No. Both devices need to be on the same local network, such as your home Wi-Fi or a phone hotspot."}},
+{"@type":"Question","name":"Does it work with the LocalSend app?","acceptedAnswer":{"@type":"Answer","text":"No. PC-Chat only talks to PC-Chat. LocalSend is a good choice if you also need iPhone, Mac or Linux."}}
+]}]}
+</script>
+<style>
+:root{--bg:#F3E9DA;--card:#FBF6EE;--line:#DFCBAC;--text:#3F2D1D;--muted:#7E654C;--accent:#99603A;--on:#FFF9F1}
+@media(prefers-color-scheme:dark){:root{--bg:#16120E;--card:#211B15;--line:#3D3228;--text:#F1E7DA;--muted:#AC9C8B;--accent:#D69A64;--on:#24170B}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.6 system-ui,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:40px 20px 64px}
+h1{font-size:2rem;line-height:1.25;margin:16px 0 8px}
+h2{font-size:1.3rem;margin:40px 0 12px}
+h3{font-size:1rem;margin:20px 0 4px}
+a{color:var(--accent)}
+p{margin:0 0 12px}
+.muted,small{color:var(--muted)}
+.downloads{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.button{display:block;text-align:center;background:var(--accent);color:var(--on);text-decoration:none;font-weight:600;border-radius:10px;padding:12px;margin:10px 0 12px}
+img{max-width:100%;height:auto;border-radius:12px;border:1px solid var(--line)}
+header img{border:0}
+</style>
+</head>
+<body>
+<main>
+<header>
+<img src="icon.png" width="72" height="72" alt="PC-Chat icon: a chat bubble on a brown tile">
+<h1>Send text and files between your PCs and Android phone</h1>
+<p>PC-Chat is a free, open-source chat and file transfer app for Windows and Android. Your devices connect directly over your own network and stay connected until you disconnect. No account, no cloud.</p>
+</header>
+
+<section class="downloads" aria-label="Downloads">
+<div class="card">
+<h2 style="margin-top:0">Windows</h2>
+<a class="button" href="https://github.com/jiraiya78/pc-chat/releases/latest/download/PC-Chat.exe">Download PC-Chat.exe</a>
+<p><small>64-bit, developed on Windows 11. One file, nothing to install: just run it. It is not code-signed, so if SmartScreen warns, choose <b>More info</b>, then <b>Run anyway</b>. Allow it on private networks if the firewall asks.</small></p>
+</div>
+<div class="card">
+<h2 style="margin-top:0">Android</h2>
+<a class="button" href="https://github.com/jiraiya78/pc-chat/releases/latest/download/PC-Chat.apk">Download PC-Chat.apk</a>
+<p><small>Android 11 or later. Open the downloaded file and allow your browser to install apps when Android asks. It is not on Google Play.</small></p>
+</div>
+</section>
+<p class="muted">Version 1.4.2 · <a href="https://github.com/jiraiya78/pc-chat/releases">All releases</a> · <a href="https://github.com/jiraiya78/pc-chat">Source code</a></p>
+
+<h2>How to use it</h2>
+<ol>
+<li>Open PC-Chat on both devices, on the same network.</li>
+<li>Pick the other device from the list (<b>Find</b> on Android), or type its IP address. Each app shows its own.</li>
+<li>Click <b>Connect</b>, then <b>Accept</b> on the other device.</li>
+<li>Type or paste text, or send files.</li>
+</ol>
+
+<h2>What it does</h2>
+<ul>
+<li>Copy and paste text between devices, including many lines</li>
+<li>Send files in either direction; PCs can send whole folders, by drag and drop</li>
+<li>Android can send from other apps with Share</li>
+<li>Finds other devices, reconnects if the network drops, and can play a sound</li>
+<li>Encrypted connection that the receiving side has to accept</li>
+</ul>
+
+<h2>See it</h2>
+<p><img src="demo.gif" alt="Two PC-Chat windows on Windows connect, then send text and files to each other" loading="lazy"></p>
+
+<h2>Limits</h2>
+<ul>
+<li>Same local network only; one connection at a time</li>
+<li>A file cut off by a dropped connection is not resumed; send it again</li>
+<li>The first connection does not verify the other device's identity, so use it on a network you trust, not public Wi-Fi</li>
+<li>No iPhone, Mac or Linux version</li>
+</ul>
+
+<h2>Questions</h2>
+<h3>Is PC-Chat free?</h3>
+<p>Yes. PC-Chat is free and open source under the GPL-3.0.</p>
+<h3>Does it send my data anywhere?</h3>
+<p>No. Your devices connect directly over your own network, with no account, server or telemetry.</p>
+<h3>Does it work over the internet or mobile data?</h3>
+<p>No. Both devices need to be on the same local network, such as your home Wi-Fi or a phone hotspot.</p>
+<h3>Does it work with the LocalSend app?</h3>
+<p>No. PC-Chat only talks to PC-Chat. <a href="https://github.com/localsend/localsend">LocalSend</a> is a good choice if you also need iPhone, Mac or Linux.</p>
+</main>
+</body>
+</html>
