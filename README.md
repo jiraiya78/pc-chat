@@ -14,6 +14,8 @@ PC-Chat is a small Windows app for sending text and files between two PCs on the
 - Finds the other PC automatically, and reconnects if the network drops
 - Encrypted connection that the receiving PC has to accept
 - Desert brown light theme and a dark theme
+- A notification sound you can switch off
+- Android app (new, not yet in the releases): connect a phone to a PC, and send from other apps with Share
 
 ## Screenshots
 ![Light theme: text and files sent between two PCs](docs/chat-light.png)
@@ -25,7 +27,8 @@ PC-Chat is a small Windows app for sending text and files between two PCs on the
 - One connection at a time: two PCs, not a group
 - A file interrupted by a dropped connection is not resumed; send it again
 - The first connection does not verify the other PC's identity, so use it on a network you trust, not public Wi-Fi
-- No phone, Mac or Linux version
+- The phone app needs Android 11 or later and the same network as the PC
+- No iPhone, Mac or Linux version
 
 ## Use
 Download `PC-Chat.exe` from the [latest release](https://github.com/jiraiya78/pc-chat/releases/latest) and run it on both PCs, allow it on private networks if Windows Firewall asks, pick the other PC, click **Connect**, and accept on the other side. It is a single file with nothing to install. The file is not code-signed, so Windows SmartScreen may warn: choose **More info**, then **Run anyway**.
@@ -44,6 +47,12 @@ Needs the .NET 11 SDK.
 
 ```powershell
 dotnet publish PCChat.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
+```
+
+The Android app also needs the `android` workload (`dotnet workload install android`) and the Android SDK:
+
+```powershell
+dotnet build android/PCChat.Android.csproj -c Release
 ```
 
 ## Licence

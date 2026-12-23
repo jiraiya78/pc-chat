@@ -22,11 +22,14 @@ public sealed class MainWindow : Window
     internal readonly ComboBox address = new() { IsEditable = true, Height = 40 };
     internal readonly Button connect = new() { Content = "Connect", MinWidth = 108, Margin = new Thickness(8, 0, 0, 0) };
     readonly TextBlock status = new() { FontSize = 13.5, TextWrapping = TextWrapping.Wrap };
+    readonly TextBlock own = new() { FontSize = 13.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(15, 1, 0, 0) };
     readonly System.Windows.Shapes.Ellipse dot = new() { Width = 8, Height = 8, Margin = new Thickness(0, 5, 7, 0), VerticalAlignment = VerticalAlignment.Top };
     readonly StackPanel history = new() { Margin = new Thickness(16, 14, 12, 6) };
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
     internal readonly TextBox input = new() { AcceptsReturn = true, AcceptsTab = true, TextWrapping = TextWrapping.Wrap, MinHeight = 38, MaxHeight = 140, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(4, 9, 4, 6), VerticalContentAlignment = VerticalAlignment.Top };
     readonly CheckBox autoCopy = new() { Content = "Auto-copy received text" };
+    readonly CheckBox sound = new() { Content = "Sound", Margin = new Thickness(16, 0, 0, 0) };
+    DateTime sounded;
     readonly Button themeButton = IconButton("\uE708", "Switch between light and dark");
     readonly List<(FileItem Item, TextBlock Label, ProgressBar Bar)> moving = new();
     internal readonly Grid layers = new();
@@ -34,6 +37,7 @@ public sealed class MainWindow : Window
     readonly StackPanel empty = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(30), IsHitTestVisible = false };
     Grid? dropHint, question;
     bool busy; // connecting or connected: the button says Disconnect
+    string? chatWith; // kept through a dropped connection, so reconnecting doesn't start a new chat
 
     public static string DownloadFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "PC-Chat");
@@ -115,7 +119,9 @@ public sealed class MainWindow : Window
         timer.Tick += (_, _) =>
         {
             UpdateFiles();
-            if (++ticks % 10 == 0) UpdatePeers();
+            if (++ticks % 10 != 0) return;
+            UpdatePeers();
+            ShowOwnAddress();
         };
         timer.Start();
         Closed += (_, _) => { discovery?.Dispose(); link.Dispose(); };
@@ -134,9 +140,15 @@ public sealed class MainWindow : Window
         DockPanel.SetDock(dot, Dock.Left);
         statusRow.Children.Add(dot);
         statusRow.Children.Add(Muted(status));
+        var version = Muted(new TextBlock { Text = "v" + typeof(MainWindow).Assembly.GetName().Version?.ToString(3), FontSize = 12, Margin = new Thickness(7, 0, 0, 4), VerticalAlignment = VerticalAlignment.Bottom });
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+        titleRow.Children.Add(title);
+        titleRow.Children.Add(version);
         var names = new StackPanel();
-        names.Children.Add(title);
+        names.Children.Add(titleRow);
         names.Children.Add(statusRow);
+        names.Children.Add(Muted(own));
+        ShowOwnAddress();
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
         tools.Children.Add(folder);
@@ -199,7 +211,12 @@ public sealed class MainWindow : Window
 
         var hint = Muted(new TextBlock { Text = "Shift+Enter for a new line", FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center });
         var options = new Grid { Margin = new Thickness(2, 10, 2, 0) };
-        options.Children.Add(autoCopy);
+        sound.IsChecked = !File.Exists(MuteFile);
+        sound.Click += (_, _) => SaveSound();
+        var switches = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
+        switches.Children.Add(autoCopy);
+        switches.Children.Add(sound);
+        options.Children.Add(switches);
         options.Children.Add(hint);
         var footerStack = new StackPanel();
         footerStack.Children.Add(box);
@@ -281,7 +298,7 @@ public sealed class MainWindow : Window
     internal async Task<bool> Ask(string name, string from)
     {
         if (question != null) return false;
-        if (rig == null) { Activate(); Flash(); }
+        if (rig == null) { Activate(); Flash(); Chime(); }
         var answer = new TaskCompletionSource<bool>();
 
         var yes = new Button { Content = "Accept", MinWidth = 96, Margin = new Thickness(8, 0, 0, 0) };
@@ -340,12 +357,16 @@ public sealed class MainWindow : Window
         dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, connected ? "Good" : busy ? "Wait" : "Line");
         Theme.Pulse(dot, busy && !connected);
         status.Text = message;
-        if (message == "Not connected" || message.EndsWith("disconnected"))
-        {
-            var mine = rig?.ShownAddress ?? string.Join(", ", Discovery.LocalAddresses());
-            status.Text = $"{message} · this PC is {(mine.Length > 0 ? mine : "not on a network")}";
-        }
+        ShowOwnAddress();
+        if (connected && link?.Peer is { } peer && peer != chatWith) AddDivider(chatWith = peer);
+        else if (message == "Not connected" || message.EndsWith("disconnected")) chatWith = null;
         Theme.FadeIn(status, 250);
+    }
+
+    void ShowOwnAddress()
+    {
+        var mine = rig?.ShownAddress ?? string.Join(", ", Discovery.LocalAddresses());
+        own.Text = mine.Length > 0 ? $"This PC: {mine}" : "This PC is not on a network";
     }
 
     void SetBusy(bool value)
@@ -437,11 +458,55 @@ public sealed class MainWindow : Window
 
     // ── History ──
 
+    /// <summary>Sound is on unless this file is there.</summary>
+    static string MuteFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PC-Chat", "mute.txt");
+
+    void SaveSound()
+    {
+        try
+        {
+            if (sound.IsChecked == true) { File.Delete(MuteFile); return; }
+            Directory.CreateDirectory(Path.GetDirectoryName(MuteFile)!);
+            File.WriteAllText(MuteFile, "");
+        }
+        catch { } // nowhere to save it: the switch still works until the window closes
+    }
+
+    /// <summary>One sound for something arriving; a folder of files doesn't rattle.</summary>
+    void Chime()
+    {
+        if (rig != null || sound.IsChecked != true || DateTime.Now - sounded < TimeSpan.FromSeconds(2)) return;
+        sounded = DateTime.Now;
+        System.Media.SystemSounds.Asterisk.Play();
+    }
+
     void Received(string text)
     {
+        Chime();
         AddText(link?.Peer is { Length: > 0 } p ? p : "Other PC", text, mine: false);
         if (autoCopy.IsChecked == true) Copy(text);
         Flash();
+    }
+
+    internal void AddDivider(string peer)
+    {
+        var row = new Grid { Margin = new Thickness(0, 4, 0, 14) };
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        foreach (var column in new[] { 0, 2 })
+        {
+            var rule = new System.Windows.Shapes.Rectangle { Height = 1, VerticalAlignment = VerticalAlignment.Center };
+            rule.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Line");
+            Grid.SetColumn(rule, column);
+            row.Children.Add(rule);
+        }
+        var label = Muted(new TextBlock { Text = $"New chat with {peer} · {DateTime.Now:HH:mm}", FontSize = 12.5, Margin = new Thickness(10, 0, 10, 0) });
+        Grid.SetColumn(label, 1);
+        row.Children.Add(label);
+        history.Children.Add(row);
+        empty.Visibility = Visibility.Collapsed;
+        scroll.ScrollToEnd();
     }
 
     internal void AddText(string who, string text, bool mine)
@@ -481,6 +546,7 @@ public sealed class MainWindow : Window
             var open = SmallButton("\uE838", "Show in folder");
             open.Click += (_, _) => Reveal(item.Path);
             panel.Children.Add(open);
+            Chime();
             panel.ToolTip = "Drag this to a folder to copy the file there. Double-click to open it.";
             panel.Cursor = Cursors.Hand;
             Point? down = null;

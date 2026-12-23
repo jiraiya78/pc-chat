@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>PC-Chat.Android</AssemblyName>
+    <RootNamespace>PCChat.Droid</RootNamespace>
+    <ApplicationId>io.github.jiraiya78.pcchat</ApplicationId>
+    <ApplicationVersion>3</ApplicationVersion>
+    <ApplicationDisplayVersion>1.4.2</ApplicationDisplayVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <JavaSdkDirectory Condition="'$(JavaSdkDirectory)' == ''">C:\Program Files\Android\Android Studio\jbr</JavaSdkDirectory>
+    <AndroidSdkDirectory Condition="'$(AndroidSdkDirectory)' == ''">$(LOCALAPPDATA)\Android\Sdk</AndroidSdkDirectory>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The connection and discovery code is the PC app's. -->
+    <Compile Include="..\Link.cs" />
+    <Compile Include="..\Discovery.cs" />
+    <AndroidAsset Include="..\Fonts\*.ttf" Link="Assets\%(Filename).ttf" />
+    <AndroidResource Include="..\docs\icon.png" Link="Resources\drawable\appicon.png" />
+  </ItemGroup>
+
+</Project>

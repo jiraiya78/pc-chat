@@ -18,6 +18,8 @@ public sealed class FileItem
     public long Size, Done;
     public bool Incoming, Finished;
     public string? Error;
+    /// <summary>Where the bytes come from when there is no file path (Android). Size must be set.</summary>
+    public Func<Stream>? Open;
 }
 
 /// <summary>The connection to the other PC: one TLS socket that stays open, carrying text and files both ways.
@@ -103,7 +105,7 @@ public sealed class Link : IDisposable
         this.name = name;
         DownloadFolder = downloadFolder;
         listener = new TcpListener(bind ?? IPAddress.Any, port);
-        listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ExclusiveAddressUse, true);
+        if (OperatingSystem.IsWindows()) listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ExclusiveAddressUse, true);
         listener.Start();
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         _ = Task.Run(Listen);
@@ -195,7 +197,7 @@ public sealed class Link : IDisposable
             try
             {
                 Report(was ? $"Reconnecting to {host}…" : $"Connecting to {host}… (accept on the other PC)");
-                var c = new TcpClient { NoDelay = true };
+                var c = await Client(host, cts.Token);
                 using (var t = CancellationTokenSource.CreateLinkedTokenSource(cts.Token))
                 {
                     t.CancelAfter(TimeSpan.FromSeconds(8));
@@ -232,6 +234,15 @@ public sealed class Link : IDisposable
             try { await Task.Delay(3000, cts.Token); }
             catch (OperationCanceledException) { return; }
         }
+    }
+
+    static async Task<TcpClient> Client(string host, CancellationToken cancel)
+    {
+        IPAddress[] addresses = IPAddress.TryParse(host, out var ip) ? [ip] : await Dns.GetHostAddressesAsync(host, cancel);
+        var source = addresses.Select(Discovery.SourceFor).FirstOrDefault(a => a != null);
+        var client = source == null ? new TcpClient() : new TcpClient(new IPEndPoint(source, 0));
+        client.NoDelay = true;
+        return client;
     }
 
     // ── Connected ──
@@ -316,11 +327,12 @@ public sealed class Link : IDisposable
     }
 
     /// <summary>Sends files and folders (folder structure is kept), one file at a time.</summary>
-    public async Task SendPaths(IEnumerable<string> paths)
+    public async Task SendPaths(IEnumerable<string> paths) => await SendItems(await Task.Run(() => Collect(paths)));
+
+    public async Task SendItems(IReadOnlyList<FileItem> list)
     {
         var s = session;
         if (s == null) return;
-        var list = await Task.Run(() => Collect(paths));
         foreach (var item in list) FileAdded?.Invoke(item);
         foreach (var item in list)
         {
@@ -354,8 +366,8 @@ public sealed class Link : IDisposable
         bool started = false;
         try
         {
-            await using var fs = new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, Chunk, true);
-            item.Size = fs.Length;
+            await using var fs = item.Open?.Invoke() ?? new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, Chunk, true);
+            if (item.Open == null) item.Size = fs.Length;
             await s.Send(Kind.FileStart, JsonSerializer.SerializeToUtf8Bytes(new Offer(item.Name, item.Size)));
             started = true;
             var buffer = new byte[Chunk];
@@ -386,7 +398,7 @@ public sealed class Link : IDisposable
         FileAdded?.Invoke(item);
         try
         {
-            item.Path = Unique(Path.Combine(DownloadFolder, safe.Replace('/', '\\')));
+            item.Path = Unique(Path.Combine(DownloadFolder, safe.Replace('/', Path.DirectorySeparatorChar)));
             Directory.CreateDirectory(Path.GetDirectoryName(item.Path)!);
             s.File = new FileStream(item.Path + ".part", FileMode.Create, FileAccess.Write, FileShare.None, Chunk);
         }

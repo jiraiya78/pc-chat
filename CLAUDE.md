@@ -1,10 +1,13 @@
 # PC-Chat
 
-Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Current version **1.3.0**.
+Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.4.2**.
 
 ## Commands
 - Build: `dotnet build -c Release`
 - Test (two links on loopback, about 30 s): `bin\Release\net11.0-windows\PC-Chat.exe --selftest <report.txt>` (exit code = failures)
+- Android APK: `dotnet build android/PCChat.Android.csproj -c Release` writes `android/bin/Release/net11.0-android/io.github.jiraiya78.pcchat-Signed.apk` (debug key). Install: `adb install -r <apk>`. On each release raise ApplicationVersion and ApplicationDisplayVersion too.
+- Website: `docs/index.html`, served by GitHub Pages from main `/docs` at https://jiraiya78.github.io/pc-chat/. Its buttons fetch `PC-Chat.exe` and `PC-Chat.apk` from the latest release, so every release needs both under those names. Update the version there and in `docs/llms.txt`, and the date in `docs/sitemap.xml`.
+- Release APK: add `-p:AndroidKeyStore=true -p:AndroidSigningKeyStore=<key> -p:AndroidSigningKeyAlias=pcchat -p:AndroidSigningStorePass=file:<pass> -p:AndroidSigningKeyPass=file:<pass>` to `dotnet publish android/PCChat.Android.csproj -c Release`. Key and password are in `%USERPROFILE%\.pc-chat-signing` (never commit; losing them means users must reinstall).
 - Layout check: `PC-Chat.exe --shot <out.png> [dark] [ask]` renders the window with sample content (`ask` adds the connect card)
 - Demo media: `PC-Chat.exe --demo <frames dir>`, then `python tools/render_demo.py <frames dir>` (`--sheet` previews) writes `docs/`. Needs Pillow and PyAV: use `D:\AppDev\ArtAssetMaker\engine\ComfyUI_windows_portable\python_embeded\python.exe`.
 - Icon: `python tools/make_icon.py` writes `app.ico` and `docs/icon.png`.
@@ -26,6 +29,7 @@ Discovery.cs    finds other PC-Chat windows by UDP broadcast
 Demo.cs         scripted two-window recording for the README
 LICENSE         GPL-3.0
 app.ico         app icon (chat bubble)
+android/        phone app: MainActivity.cs (screen), Hub.cs (connection state), HubService.cs (background, notifications); builds Link.cs and Discovery.cs from the root
 tools/          make_icon.py, render_demo.py
 docs/           README screenshots, demo.gif, demo.mp4, icon.png
 publish/        PC-Chat.exe, the single file to copy to each PC (not in git)
@@ -52,7 +56,26 @@ README.md       what the app is and how to build it
 - 1.3.0: app icon, README screenshots and demo, LocalSend credit (no LocalSend code is used; name cleaning is from the owner's MinExplorer).
 - A file cut off by a dropped connection is not resumed; send it again.
 
+## Progress (2026-12-23)
+- 1.4.0: Android app (.NET for Android, chosen by the user over Kotlin so the protocol code is shared). No NuGet or AndroidX packages; min Android 11. Installed the .NET `android` workload; Android Studio's JDK 25 works.
+- Shared code changed: `FileItem.Open` and `Link.SendItems` (phone files have no path), no ExclusiveAddressUse off Windows, OS path separator for received files. PC build and self-test pass.
+- Tested on a real Android 16 phone against a test peer built from Link.cs: discovery, phone-to-PC connect, text and files both ways (30 MB hash matched), text arriving with the screen locked, foreground service ending on disconnect.
+- Fixed: PC could not reach the phone because the PC's VPN (TAP adapter) routes the home subnet too. Link now connects from the adapter on the target's subnet (Discovery.SourceFor). VPN and mobile-data adapters are not listed or announced on.
+- Fixed: the phone receives no broadcasts on this network (unicast arrives), so each side also sends its announcement straight to peers it has heard. A PC must run 1.4.0 to show up in the phone's Find.
+- Both apps always show their own address. The phone keeps a foreground service while waiting, so a PC can connect with the app in the background; the request shows a notification with Accept and Decline.
+- 1.4.1: version shown beside the title on both apps; a "New chat with X" line when connecting to a different device or after a disconnect; phone Find keeps searching for 10 s; discovery entries last 15 s. New PC build: publish\PC-Chat.exe.
+- 1.4.2: notification sound with a Sound switch on both apps (PC: %APPDATA%\PC-Chat\mute.txt means off; phone: a second, silent notification channel). The phone keeps the cursor in the typing box. User confirmed 1.4.1 works well; sound not yet heard. PC build is in publish-new\ (publish\ was in use).
+- The PC drop-down does not refresh while connected. A phone with its screen off may stop announcing and drop out of lists; manual IP still works.
+- adb cannot inject taps on this phone, so UI taps need the user.
+- The PC can start the connection to the phone only while the phone app or its notification is there (Quit on the notification stops it).
+
+- 2026-12-23: released v1.4.2 (PC-Chat.exe and PC-Chat.apk) and the website. password.txt holds the password on two lines because apksigner reads one per password. If `dotnet publish` signing fails, sign the unsigned APK with build-tools `apksigner` and check with `apksigner verify`.
+
 ## Todo
+- [ ] Test by hand: Share from another app, tap to open a received file, light theme, reconnect after Wi-Fi drops, against the real PC app
+- [ ] User to put 1.4.0 on both PCs; test Accept from the notification, and connecting with the phone screen locked
+- [ ] User to back up %USERPROFILE%\.pc-chat-signing; uninstall the debug build on the phone before installing the release APK
+- [ ] Add the site to Google Search Console and Bing Webmaster Tools (user's sign-in)
 - [ ] User to try 1.3.0 on both PCs
 - [x] Professional UI, dark mode, desert brown light mode, transitions, default explorer
 - [x] Connection, text, files and folders both ways, auto-reconnect, discovery, single-file publish

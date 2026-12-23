@@ -29,6 +29,7 @@ public static class Program
         Theme.Load(app, dark: options.Contains("dark"));
         var w = new MainWindow(offline: true) { ShowInTaskbar = false, Left = -3000, WindowStartupLocation = WindowStartupLocation.Manual };
         w.Show();
+        w.AddDivider("OTHER-PC");
         w.AddText("OTHER-PC", "https://example.com/a-link-from-the-other-computer", mine: false);
         w.AddText("You", "Got it, thanks.\nSending the file now.", mine: true);
         w.AddFile(new FileItem { Name = "report.pdf", Size = 2_400_000, Done = 2_400_000, Finished = true, Incoming = true });
