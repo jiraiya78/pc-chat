@@ -22,10 +22,12 @@ title, small, keyfont, big = font("Inter-SemiBold.ttf", 40), font("Inter-Medium.
 icon = Image.open(docs / "icon.png").convert("RGBA")
 tiny = icon.resize((28, 28), Image.LANCZOS)
 BACK, INK, MUTED = (0xE7, 0xD6, 0xBC), (0x3F, 0x2D, 0x1D), (0x7E, 0x65, 0x4C)
-XS, TOP, BAR = (39, 979), 82, 44
+XS, TOP, BAR = (95, 1007), 82, 44
+# Once the third PC joins (the "three" event) all three are drawn smaller, side by side.
+NAMES, XS3, W3, TOP3 = ("Office-PC", "Laptop", "Studio-PC"), (15, 650, 1285), 620, 200
 
 
-def window(canvas, x, content, name):
+def framed(content, name):
     w, h = content.size
     dark = sum(content.getpixel((4, 4))[:3]) < 300
     frame = Image.new("RGB", (w, h + BAR), (0x21, 0x1B, 0x15) if dark else (0xFB, 0xF6, 0xEE))
@@ -36,17 +38,23 @@ def window(canvas, x, content, name):
     d.text((54, BAR / 2), name, font=small, fill=ink, anchor="lm")
     d.line([(w - 36, 16), (w - 24, 28)], fill=ink, width=2)
     d.line([(w - 36, 28), (w - 24, 16)], fill=ink, width=2)
-    mask = Image.new("L", frame.size)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h + BAR - 1], radius=14, fill=255)
-    ImageDraw.Draw(canvas).rounded_rectangle([x + 4, TOP + 8, x + w + 3, TOP + h + BAR + 7], radius=14, fill=(0xD0, 0xBA, 0x97))
-    canvas.paste(frame, (x, TOP), mask)
+    return frame
 
 
-def compose(a, b, caption):
+def compose(contents, caption):
+    three = len(contents) == 3
     canvas = Image.new("RGB", (W, H), BACK)
-    ImageDraw.Draw(canvas).text((W / 2, 42), caption, font=title, fill=INK, anchor="mm")
-    window(canvas, XS[0], a, "Office-PC")
-    window(canvas, XS[1], b, "Laptop")
+    ImageDraw.Draw(canvas).text((W / 2, 120 if three else 42), caption, font=title, fill=INK, anchor="mm")
+    for n, content in enumerate(contents):
+        frame = framed(content, NAMES[n])
+        x, top = (XS3[n], TOP3) if three else (XS[n], TOP)
+        if three:
+            frame = frame.resize((W3, round(frame.height * W3 / frame.width)), Image.LANCZOS)
+        w, h = frame.size
+        mask = Image.new("L", frame.size)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=14, fill=255)
+        ImageDraw.Draw(canvas).rounded_rectangle([x + 4, top + 8, x + w + 3, top + h + 7], radius=14, fill=(0xD0, 0xBA, 0x97))
+        canvas.paste(frame, (x, top), mask)
     return canvas
 
 
@@ -58,11 +66,15 @@ def cursor(d, x, y):
 cache = {}
 
 
+joined = next(e["t"] for e in events if e["kind"] == "three")
+
+
 def shot_at(t):
     i = max(0, bisect.bisect_right(times, t) - 1)
     if i not in cache:
         cache.clear()
-        cache[i] = [Image.open(src / f"f{i:04}-{k}.jpg").convert("RGB") for k in (0, 1)]
+        count = 3 if (src / f"f{i:04}-2.jpg").exists() else 2
+        cache[i] = [Image.open(src / f"f{i:04}-{k}.jpg").convert("RGB") for k in range(count)]
     return cache[i]
 
 
@@ -72,16 +84,19 @@ keys = [e for e in events if e["kind"] == "key"]
 
 
 def place(c):
-    return XS[c["win"]] + c["x"], TOP + BAR + c["y"]
+    if c["t"] < joined:
+        return XS[c["win"]] + c["x"], TOP + BAR + c["y"]
+    k = W3 / width
+    return XS3[c["win"]] + c["x"] * k, TOP3 + (BAR + c["y"]) * k
 
 
 def frame_at(t):
     caption = next((c["text"] for c in reversed(captions) if c["t"] <= t), captions[0]["text"])
-    img = compose(*shot_at(t), caption)
+    img = compose(shot_at(t), caption)
     d = ImageDraw.Draw(img, "RGBA")
     for k in keys:
         if 0 <= t - k["t"] + 0.15 < 1.2:
-            cx, cy = XS[k["win"]] + 450, H - 190
+            cx, cy = (XS3[k["win"]] + W3 / 2, H - 150) if k["t"] >= joined else (XS[k["win"]] + width / 2, H - 190)
             wide = d.textlength(k["text"], font=keyfont) / 2 + 28
             d.rounded_rectangle([cx - wide, cy - 30, cx + wide, cy + 30], radius=12, fill=(63, 45, 29, 235))
             d.text((cx, cy), k["text"], font=keyfont, fill=(255, 246, 232), anchor="mm")
@@ -115,9 +130,10 @@ def end_card():
     return img
 
 
+width = shot_at(0)[0].width
 length = times[-1]
 if "--sheet" in sys.argv:
-    picks = [1.0, 3.6, 5.4, 9.5, 12.0, 16.2, 17.4, 20.5, length - 0.5]
+    picks = [1.0, 5.4, 12.0, joined + 1.5, joined + 4.0, joined + 6.5, joined + 9.5, joined + 14.0, length - 0.5]
     sheet = Image.new("RGB", (1920, 1080))
     for n, t in enumerate(picks):
         sheet.paste(frame_at(t).resize((640, 360), Image.LANCZOS), ((n % 3) * 640, (n // 3) * 360))
@@ -125,7 +141,8 @@ if "--sheet" in sys.argv:
     sys.exit()
 
 for name, caption in [("connect", "The other PC accepts before anything is shared"), ("chat-light", "Text and files, both ways"), ("chat-dark", "Dark theme")]:
-    compose(Image.open(src / f"{name}-a.png").convert("RGB"), Image.open(src / f"{name}-b.png").convert("RGB"), caption).save(docs / f"{name}.png", optimize=True)
+    compose([Image.open(src / f"{name}-{k}.png").convert("RGB") for k in "ab"], caption).save(docs / f"{name}.png", optimize=True)
+compose([Image.open(src / f"group-{k}.png").convert("RGB") for k in "abc"], "Group chat, with one PC as the host").save(docs / "group.png", optimize=True)
 
 card = end_card()
 out = av.open(str(docs / "demo.mp4"), "w")

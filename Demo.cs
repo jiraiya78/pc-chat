@@ -9,7 +9,7 @@ using System.Windows.Threading;
 
 namespace PCChat;
 
-/// <summary>Records the README demo: two real windows, connected over loopback, driven by a script.
+/// <summary>Records the README demo: real windows, connected over loopback, driven by a script.
 /// Writes a JPEG per window per frame, a few full-quality screenshots, and demo.json for tools/render_demo.py.</summary>
 static class Demo
 {
@@ -40,7 +40,7 @@ static class Demo
         {
             var w = new MainWindow(rig: new Rig(name, Path.Combine(work, name), ip))
             {
-                Width = 836, Height = 800, Left = -4000, Top = 0, ShowInTaskbar = false, ShowActivated = false,
+                Width = 760, Height = 800, Left = -4000, Top = 0, ShowInTaskbar = false, ShowActivated = false,
                 WindowStartupLocation = WindowStartupLocation.Manual,
             };
             w.Show();
@@ -48,7 +48,7 @@ static class Demo
         }
         var a = Open("Office-PC", "192.168.1.10");
         var b = Open("Laptop", "192.168.1.20");
-        var windows = new[] { a, b };
+        var windows = new List<MainWindow> { a, b }; // a third joins for the group
 
         var frames = new List<double>();
         var events = new List<object>();
@@ -76,7 +76,7 @@ static class Demo
         var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(50) };
         timer.Tick += (_, _) =>
         {
-            for (int i = 0; i < 2; i++) Write(new JpegBitmapEncoder { QualityLevel = 94 }, Picture(windows[i]), $"f{frames.Count:0000}-{i}.jpg");
+            for (int i = 0; i < windows.Count; i++) Write(new JpegBitmapEncoder { QualityLevel = 94 }, Picture(windows[i]), $"f{frames.Count:0000}-{i}.jpg");
             frames.Add(Now());
         };
 
@@ -146,10 +146,48 @@ static class Demo
         await Task.Delay(3800);
         Shot("chat-light");
 
+        Caption("Group chat: one PC is the host");
+        var c = Open("Studio-PC", "192.168.1.30");
+        await Task.Delay(300);
+        windows.Add(c);
+        events.Add(new { t = Now(), kind = "three" });
+        var host = new Peer("host", "Office-PC", "127.0.0.1", a.link!.Port);
+        c.address.Items.Add(host);
+        c.address.SelectedItem = host;
+        await Task.Delay(1300);
+        await Click(2, c.connect, () => Press(c.connect));
+        await Task.Delay(900);
+        var join = Find(a, x => x.Content as string == "Accept") ?? throw new InvalidOperationException("no Accept button for the third PC");
+        await Click(0, join, () => Press(join));
+        await Task.Delay(1200);
+        await Click(0, Find(a, x => x.ToolTip as string == "New group")!, () => Press(Find(a, x => x.ToolTip as string == "New group")!));
+        await Task.Delay(1500);
+        var create = Find(a, x => x.Content as string == "Create") ?? throw new InvalidOperationException("no Create button");
+        await Click(0, create, () => Press(create));
+        await Task.Delay(1500);
+
+        Caption("Everyone sees who sent what");
+        await Type(a, "New build is up, please test");
+        Key(0, "Enter");
+        a.SendTyped();
+        await Task.Delay(1300);
+        await Type(c, "On it!");
+        Key(2, "Enter");
+        c.SendTyped();
+        await Task.Delay(1300);
+        var notes = Path.Combine(files, "test-notes.txt");
+        File.WriteAllBytes(notes, new byte[48_000]);
+        b.SendFiles([notes]);
+        await Task.Delay(2600);
+        Shot("group");
+        Write(new PngBitmapEncoder(), Picture(c), "group-c.png");
+        await Task.Delay(600);
+
         Caption("Desert brown light theme, or dark");
         await Task.Delay(600);
-        await Click(0, Find(a, x => x.ToolTip as string == "Switch between light and dark")!, () => { a.SwitchTheme(); b.SwitchTheme(); b.SwitchTheme(); });
+        await Click(0, Find(a, x => x.ToolTip as string == "Switch between light and dark")!, () => { a.SwitchTheme(); b.SwitchTheme(); b.SwitchTheme(); c.SwitchTheme(); c.SwitchTheme(); });
         b.UpdateThemeIcon();
+        c.UpdateThemeIcon();
         await Task.Delay(2600);
         Shot("chat-dark");
         await Task.Delay(400);

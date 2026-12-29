@@ -266,6 +266,12 @@ public sealed class MainWindow : Window
         var switches = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
         switches.Children.Add(autoCopy);
         switches.Children.Add(sound);
+        // Side by side, so a narrow window shortens the hint instead of drawing it over the switches.
+        options.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        options.ColumnDefinitions.Add(new ColumnDefinition());
+        hint.Margin = new Thickness(12, 0, 0, 0);
+        hint.TextTrimming = TextTrimming.CharacterEllipsis;
+        Grid.SetColumn(hint, 1);
         options.Children.Add(switches);
         options.Children.Add(hint);
         var footerStack = new StackPanel();
