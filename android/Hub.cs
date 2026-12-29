@@ -37,7 +37,7 @@ static class Hub
     static string failed = "Not connected";
     public static string Message => Current?.Chat.Message ?? failed;
     public static bool Busy => Talks.Any(t => t.Chat.Connected || t.Chat.Active);
-    public static int ConnectedCount => Talks.Count(t => t.Chat.Connected);
+    public static int ConnectedCount => Talks.Count(t => !t.Chat.IsGroup && t.Chat.Connected);
     public static Question? Pending;
     public static bool Visible;
 
@@ -50,7 +50,7 @@ static class Hub
         get
         {
             var here = string.Join(", ", PCChat.Discovery.LocalAddresses());
-            return here.Length > 0 ? $"This phone: {here}" : "This phone is not on Wi-Fi";
+            return here.Length > 0 ? $"This device: {here}" : "This device is not on a network";
         }
     }
 
@@ -81,14 +81,15 @@ static class Hub
         catch (Exception ex) { failed = $"Can't listen on port {Port}: {ex.Message}"; return; }
         Link.Ask = Ask;
         Link.Status += (chat, message, connected) => main.Post(() => OnStatus(chat, message, connected));
-        Link.TextReceived += (chat, text) => main.Post(() => Received(chat, text));
+        Link.TextReceived += (chat, who, text) => main.Post(() => Received(chat, who, text));
         Link.FileAdded += (chat, item) => main.Post(() =>
         {
             if (TalkOf(chat) is not { } talk) return;
-            Add(talk, new Entry(item.Incoming ? chat.Name : "You", !item.Incoming, null, item, DateTime.Now));
+            var who = item.From.Length > 0 ? item.From : chat.Name;
+            Add(talk, new Entry(item.Incoming ? who : "You", !item.Incoming, null, item, DateTime.Now));
             if (!item.Incoming) return;
             Chime();
-            if (!Visible) Notices.Message(App, talk.Id, chat.Name, "Sending you " + item.Name);
+            if (!Visible) Notices.Message(App, talk.Id, chat.Name, (chat.IsGroup ? who + " is sending " : "Sending you ") + item.Name);
         });
         try { Discovery = new Discovery(DeviceName(), Link.Port); }
         catch { } // the address can still be typed
@@ -187,13 +188,14 @@ static class Hub
         global::Android.Media.RingtoneManager.GetRingtone(App, tone)?.Play();
     }
 
-    static void Received(Chat chat, string text)
+    static void Received(Chat chat, string who, string text)
     {
         if (TalkOf(chat) is not { } talk) return;
         Chime();
-        Add(talk, new Entry(chat.Name, false, text, null, DateTime.Now));
+        Add(talk, new Entry(who, false, text, null, DateTime.Now));
         if (Settings.AutoCopy) Copy(text);
-        if (!Visible) Notices.Message(App, talk.Id, chat.Name, text.Length > 200 ? text[..200] : text);
+        var shown = text.Length > 200 ? text[..200] : text;
+        if (!Visible) Notices.Message(App, talk.Id, chat.Name, chat.IsGroup ? $"{who}: {shown}" : shown);
     }
 
     static void Add(Talk talk, Entry entry)
@@ -249,9 +251,23 @@ static class Hub
         Task.Run(() =>
         {
             link?.Remove(talk.Chat);
-            main.Post(() => { if (HubService.Running) HubService.Run(App); Changed?.Invoke(); });
+            main.Post(() => { Prune(); if (HubService.Running) HubService.Run(App); Changed?.Invoke(); });
         });
         Changed?.Invoke();
+    }
+
+    /// <summary>Removing a device also takes the group joined through it.</summary>
+    static void Prune()
+    {
+        if (Link is not { } link) return;
+        var kept = link.Chats;
+        foreach (var gone in Talks.Where(t => !kept.Contains(t.Chat)).ToList())
+        {
+            removed.Add(gone.Chat);
+            Talks.Remove(gone);
+            Notices.Clear(App, gone.Id);
+            if (Current == gone) Current = Talks.FirstOrDefault();
+        }
     }
 
     public static async Task<bool> SendText(Talk talk, string text)

@@ -14,9 +14,10 @@ using Orientation = Android.Widget.Orientation;
 namespace PCChat.Droid;
 
 [Activity(Name = "io.github.jiraiya78.pcchat.MainActivity", Label = "PC-Chat", MainLauncher = true, Exported = true,
-    LaunchMode = LaunchMode.SingleTask, Theme = "@android:style/Theme.DeviceDefault.DayNight",
+    LaunchMode = LaunchMode.SingleTask, Banner = "@drawable/banner", Theme = "@android:style/Theme.DeviceDefault.DayNight",
     WindowSoftInputMode = SoftInput.AdjustResize,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.KeyboardHidden)]
+[IntentFilter(new[] { Intent.ActionMain }, Categories = new[] { Intent.CategoryLeanbackLauncher })]
 [IntentFilter(new[] { Intent.ActionSend, Intent.ActionSendMultiple }, Categories = new[] { Intent.CategoryDefault }, DataMimeType = "*/*")]
 public sealed class MainActivity : Activity
 {
@@ -31,6 +32,9 @@ public sealed class MainActivity : Activity
     HorizontalScrollView strip = null!;
     Button again = null!, remove = null!;
     Talk? shown; // whose messages are on screen
+    bool tv;    // driven by a remote
+    Button find = null!;
+    readonly Dictionary<Talk, Button> chipFor = new();
     View dot = null!;
     EditText address = null!, input = null!;
     Button connect = null!;
@@ -51,6 +55,7 @@ public sealed class MainActivity : Activity
         strong = Typeface.CreateFromAsset(Assets, "Inter-SemiBold.ttf")!;
         code = Typeface.CreateFromAsset(Assets, "JetBrainsMono-Regular.ttf")!;
         timer = new Handler(Looper.MainLooper!);
+        tv = PackageManager!.HasSystemFeature(PackageManager.FeatureLeanback);
         Hub.Start();
         Build();
         AskPermissions();
@@ -110,7 +115,7 @@ public sealed class MainActivity : Activity
     public override void OnWindowFocusChanged(bool hasFocus)
     {
         base.OnWindowFocusChanged(hasFocus);
-        if (hasFocus) input.RequestFocus();
+        if (hasFocus && !tv) input.RequestFocus(); // with a remote, stay where the user was
     }
 
     void Tick()
@@ -152,6 +157,17 @@ public sealed class MainActivity : Activity
         return d;
     }
 
+    /// <summary>A shape that gets a thick ring while the remote (or keyboard) is on it.</summary>
+    Drawable Ring(Color fill, double radius, Color? stroke, Color ring)
+    {
+        var focused = Shape(fill, radius);
+        focused.SetStroke(Dp(3), ring);
+        var states = new StateListDrawable();
+        states.AddState([global::Android.Resource.Attribute.StateFocused], focused);
+        states.AddState([], Shape(fill, radius, stroke));
+        return states;
+    }
+
     TextView Label(string value, float size, Color color, Typeface? face = null)
     {
         var t = new TextView(this) { Text = value, TextSize = size, Typeface = face ?? ui };
@@ -164,7 +180,7 @@ public sealed class MainActivity : Activity
         var b = new Button(this) { Text = value, TextSize = 14, Typeface = strong, StateListAnimator = null };
         b.SetAllCaps(false);
         b.SetTextColor(primary ? onAccent : text);
-        b.Background = Shape(primary ? accent : surface, 10, primary ? null : line);
+        b.Background = Ring(primary ? accent : surface, 10, primary ? null : line, primary ? text : accent);
         b.SetMinWidth(Dp(48));
         b.SetMinimumWidth(Dp(48));
         b.SetPadding(Dp(14), 0, Dp(14), 0);
@@ -177,7 +193,7 @@ public sealed class MainActivity : Activity
         var e = new EditText(this) { Hint = hint, TextSize = 15, Typeface = face };
         e.SetTextColor(text);
         e.SetHintTextColor(muted);
-        e.Background = Shape(field, 10, line);
+        e.Background = Ring(field, 10, line, accent);
         e.SetPadding(Dp(12), Dp(11), Dp(12), Dp(11));
         return e;
     }
@@ -221,9 +237,11 @@ public sealed class MainActivity : Activity
         header.AddView(own);
         address = Field("PC IP address", ui);
         address.InputType = InputTypes.ClassText | InputTypes.TextVariationUri;
+        address.ImeOptions = global::Android.Views.InputMethods.ImeAction.Go;
+        address.EditorAction += (_, e) => { if (e.ActionId == global::Android.Views.InputMethods.ImeAction.Go) ConnectTyped(); else e.Handled = false; };
         address.Text = Settings.Address;
         connect = Press("Connect", true, ConnectTyped);
-        header.AddView(Row((address, Size(0, Wrap, 1)), (Press("Find", false, Find), After(Size(Wrap, Dp(46)))), (connect, After(Size(Wrap, Dp(46))))));
+        header.AddView(Row((address, Size(0, Wrap, 1)), (find = Press("Find", false, Find), After(Size(Wrap, Dp(46)))), (connect, After(Size(Wrap, Dp(46))))));
 
         chips = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         strip = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false };
@@ -260,25 +278,42 @@ public sealed class MainActivity : Activity
         input.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences;
         input.TextChanged += (_, _) => Hub.Typing = input.Text?.Length > 0;
         input.SetMaxLines(6);
+        if (tv)
+        {
+            // A TV keyboard has no good way out of a many-line box: one line, and its action key sends.
+            input.InputType = InputTypes.ClassText | InputTypes.TextFlagCapSentences;
+            input.ImeOptions = global::Android.Views.InputMethods.ImeAction.Send;
+            input.EditorAction += (_, e) => { if (e.ActionId == global::Android.Views.InputMethods.ImeAction.Send) SendTyped(); else e.Handled = false; };
+        }
         var attach = Size(Dp(48), Dp(46));
         var send = After(Size(Wrap, Dp(46)));
         attach.Gravity = send.Gravity = GravityFlags.Bottom;
-        footer.AddView(Row((Press("+", false, Pick), attach), (input, After(Size(0, Wrap, 1))), (Press("Send", true, SendTyped), send)));
+        var plus = Press("+", false, Pick);
+        plus.ContentDescription = "Send files";
+        footer.AddView(Row((plus, attach), (input, After(Size(0, Wrap, 1))), (Press("Send", true, SendTyped), send)));
         var auto = new CheckBox(this) { Text = "Auto-copy received text", Typeface = ui, TextSize = 13, Checked = Settings.AutoCopy };
         auto.SetTextColor(muted);
         auto.ButtonTintList = ColorStateList.ValueOf(accent);
+        auto.Background = Ring(surface, 8, null, accent);
+        auto.SetPadding(0, Dp(6), Dp(10), Dp(6));
         auto.CheckedChange += (_, e) => Settings.AutoCopy = e.IsChecked;
         var sound = new CheckBox(this) { Text = "Sound", Typeface = ui, TextSize = 13, Checked = Settings.Sound };
         sound.SetTextColor(muted);
         sound.ButtonTintList = ColorStateList.ValueOf(accent);
+        sound.Background = Ring(surface, 8, null, accent);
+        sound.SetPadding(0, Dp(6), Dp(10), Dp(6));
         sound.CheckedChange += (_, e) => Settings.Sound = e.IsChecked;
         footer.AddView(Row((auto, Size(Wrap, Wrap)), (sound, After(Size(Wrap, Wrap), 16))));
         page.AddView(footer, Size(Fill, Wrap));
 
+        // TVs can cut off the edges of the picture.
+        if (tv) page.SetPadding(Dp(28), Dp(12), Dp(28), Dp(12));
+
         // Android draws apps under the status bar, navigation bar and keyboard: keep clear of them.
-        page.SetOnApplyWindowInsetsListener(new Insets(header, footer, Dp(10), Dp(6)));
+        if (!tv) page.SetOnApplyWindowInsetsListener(new Insets(header, footer, Dp(10), Dp(6)));
         SetContentView(page);
-        input.RequestFocus();
+        if (tv) find.RequestFocus();
+        else input.RequestFocus();
     }
 
     sealed class Insets(View header, View footer, int top, int bottom) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
@@ -308,16 +343,29 @@ public sealed class MainActivity : Activity
         foreach (var entry in shown?.History ?? []) Show(entry);
     }
 
+    /// <summary>Changed in place: making them again would throw the remote's focus away.</summary>
     void Chips()
     {
-        chips.RemoveAllViews();
+        foreach (var gone in chipFor.Keys.Where(t => !Hub.Talks.Contains(t)).ToList())
+        {
+            chips.RemoveView(chipFor[gone]);
+            chipFor.Remove(gone);
+        }
         foreach (var talk in Hub.Talks)
         {
-            var mark = talk.Chat.Connected ? "● " : "○ ";
+            bool made = !chipFor.TryGetValue(talk, out var chip);
+            if (made)
+            {
+                chipFor[talk] = chip = Press("", false, () => Hub.Select(talk));
+                chips.AddView(chip, After(Size(Wrap, Dp(40)), chips.ChildCount == 0 ? 0 : 6));
+            }
             var count = talk.Unread > 0 ? $"  ({talk.Unread})" : "";
-            var chip = Press(mark + talk.Chat.Name + count, false, () => Hub.Select(talk));
-            chip.Background = Shape(talk == shown ? mine : surface, 18, line);
-            chips.AddView(chip, After(Size(Wrap, Dp(36)), chips.ChildCount == 0 ? 0 : 6));
+            chip!.Text = (talk.Chat.Connected ? "● " : "○ ") + talk.Chat.Name + count;
+            if (made || chip.Selected != (talk == shown))
+            {
+                chip.Selected = talk == shown;
+                chip.Background = Ring(talk == shown ? mine : surface, 18, line, accent);
+            }
         }
         strip.Visibility = Hub.Talks.Count > 0 ? ViewStates.Visible : ViewStates.Gone;
     }
@@ -339,7 +387,11 @@ public sealed class MainActivity : Activity
         bool connected = chat?.Connected == true, on = connected || chat?.Active == true;
         dot.Background = Shape(connected ? good : on ? wait : line, 4);
         again.Text = on ? "Disconnect" : "Reconnect";
-        again.Visibility = remove.Visibility = shown == null ? ViewStates.Gone : ViewStates.Visible;
+        bool hadFocus = again.HasFocus || remove.HasFocus;
+        remove.Visibility = shown == null ? ViewStates.Gone : ViewStates.Visible;
+        again.Visibility = shown == null || chat!.IsGroup ? ViewStates.Gone : ViewStates.Visible; // a group is left with ✕
+        remove.ContentDescription = chat?.IsGroup == true ? "Leave the group" : "Remove this chat";
+        if (tv && hadFocus && shown == null) find.RequestFocus();
         ShowOwnAddress();
         var message = Hub.Message;
         if (Hub.Waiting.Count > 0) message += $" · {Hub.Waiting.Count} file(s) will send once connected";
@@ -472,7 +524,8 @@ public sealed class MainActivity : Activity
     void Pick()
     {
         var intent = new Intent(Intent.ActionOpenDocument).SetType("*/*").AddCategory(Intent.CategoryOpenable)!.PutExtra(Intent.ExtraAllowMultiple, true);
-        StartActivityForResult(intent, PickFiles);
+        try { StartActivityForResult(intent, PickFiles); }
+        catch (ActivityNotFoundException) { Say("This device has no file picker. Share the file to PC-Chat from a file manager instead."); }
     }
 
     protected override void OnActivityResult(int request, Result result, Intent? data)
@@ -565,19 +618,21 @@ public sealed class MainActivity : Activity
         bubble.Background = Shape(entry.Mine ? mine : surface, 12, line);
         bubble.SetPadding(Dp(12), Dp(8), Dp(12), Dp(9));
         bubble.SetMinimumWidth(Dp(170));
-        var who = entry.File == null ? entry.Who : entry.File.Incoming ? "Received file" : "Sent file";
+        var who = entry.File == null ? entry.Who : !entry.File.Incoming ? "Sent file" : entry.File.From.Length > 0 ? $"File from {entry.File.From}" : "Received file";
         bubble.AddView(Label($"{who} · {entry.At:HH:mm}", 12, muted));
 
         if (entry.Text is { } value)
         {
             var body = Label(value, 14, text, code);
-            body.SetTextIsSelectable(true);
+            body.SetTextIsSelectable(!tv); // a remote would get stuck in it
             body.SetPadding(0, Dp(4), 0, Dp(6));
             bubble.AddView(body);
             var copy = Label("Copy", 13, accent, strong);
             copy.Gravity = GravityFlags.Right;
             copy.SetPadding(Dp(12), Dp(4), 0, Dp(2));
             copy.Click += (_, _) => { Hub.Copy(value); Say("Copied"); };
+            copy.Focusable = true;
+            copy.Background = Ring(entry.Mine ? mine : surface, 8, null, accent);
             bubble.AddView(copy, Size(Fill, Wrap));
         }
         else if (entry.File is { } item)
@@ -588,7 +643,12 @@ public sealed class MainActivity : Activity
             bar.ProgressTintList = ColorStateList.ValueOf(accent);
             bubble.AddView(label);
             bubble.AddView(bar, Size(Dp(220), Wrap));
-            if (item.Incoming) bubble.Click += (_, _) => Open(item);
+            if (item.Incoming)
+            {
+                bubble.Click += (_, _) => Open(item);
+                bubble.Focusable = true;
+                bubble.Background = Ring(surface, 12, line, accent);
+            }
             moving.Add((item, label, bar));
         }
 

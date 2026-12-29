@@ -130,7 +130,7 @@ public sealed class MainWindow : Window
         }
         link.Ask = (name, from) => Dispatcher.InvokeAsync(() => Ask(name, from)).Task.Unwrap();
         link.Status += (chat, message, connected) => Dispatcher.InvokeAsync(() => ShowStatus(chat, message, connected));
-        link.TextReceived += (chat, text) => Dispatcher.InvokeAsync(() => Received(chat, text));
+        link.TextReceived += (chat, who, text) => Dispatcher.InvokeAsync(() => Received(chat, who, text));
         link.FileAdded += (chat, item) => Dispatcher.InvokeAsync(() => AddFile(ViewOf(chat), item));
 
         if (rig == null)
@@ -176,6 +176,9 @@ public sealed class MainWindow : Window
         var update = IconButton("\uE895", "Check for updates");
         update.Click += async (_, _) => await CheckForUpdate(update);
         tools.Children.Add(update);
+        var group = IconButton("\uE716", "New group");
+        group.Click += async (_, _) => await ChooseGroup();
+        tools.Children.Add(group);
         var chats = new StackPanel();
         chats.Children.Add(Muted(noChats));
         chats.Children.Add(list);
@@ -381,7 +384,7 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>A card over the window with up to two answers. Goes away as "no" after a minute.</summary>
-    async Task<bool> ShowCard(string title, string message, string? accept, string decline)
+    async Task<bool> ShowCard(string title, string message, string? accept, string decline, UIElement? extra = null)
     {
         var answer = new TaskCompletionSource<bool>();
 
@@ -396,6 +399,7 @@ public sealed class MainWindow : Window
         var body = new StackPanel();
         body.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
         body.Children.Add(Muted(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }));
+        if (extra != null) body.Children.Add(new ScrollViewer { Content = extra, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         body.Children.Add(buttons);
 
         var card = Card(body, new Thickness(22), new Thickness(1), new CornerRadius(14));
@@ -440,8 +444,36 @@ public sealed class MainWindow : Window
     {
         if (link == null || current == null) return;
         var chat = current.Chat;
+        if (chat.Hosting) { await ChooseGroup(); return; }
         if (chat.Connected || chat.Active) link.Disconnect(chat);
         else await Start(chat);
+    }
+
+    /// <summary>Who is in the group this PC hosts.</summary>
+    async Task ChooseGroup()
+    {
+        if (link == null) return;
+        await asking.WaitAsync();
+        try
+        {
+            var chats = link.Chats;
+            var group = chats.Find(c => c.Hosting);
+            var choices = chats.Where(c => c.CanGroup || group?.People.Contains(c) == true)
+                .Select(c => (Chat: c, Box: new CheckBox { Content = c.Name, IsChecked = group == null || group.People.Contains(c), Margin = new Thickness(0, 12, 0, 0) })).ToList();
+            if (choices.Count == 0)
+            {
+                await ShowCard("Nobody to add yet", "Connect to the other devices first. They need PC-Chat 1.6 or later.", null, "Close");
+                return;
+            }
+            var boxes = new StackPanel();
+            foreach (var (_, box) in choices) boxes.Children.Add(box);
+            if (!await ShowCard(group == null ? "New group" : "Group members",
+                "This PC hosts the group: it passes messages and files on, so it has to stay open.", group == null ? "Create" : "Save", "Cancel", boxes)) return;
+            var picked = choices.Where(c => c.Box.IsChecked == true).Select(c => c.Chat).ToList();
+            if (group == null && picked.Count == 0) return;
+            Select(ViewOf(link.HostGroup(picked)));
+        }
+        finally { asking.Release(); }
     }
 
     void RemoveCurrent()
@@ -449,8 +481,12 @@ public sealed class MainWindow : Window
         if (current is not { } view) return;
         link?.Remove(view.Chat);
         var at = views.IndexOf(view);
-        views.Remove(view);
-        list.Children.Remove(view.Item);
+        var kept = link?.Chats ?? [];
+        foreach (var gone in views.Where(v => v == view || (link != null && !kept.Contains(v.Chat))).ToList())
+        {
+            views.Remove(gone);
+            list.Children.Remove(gone.Item);
+        }
         noChats.Visibility = views.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         current = null;
         input.Clear();
@@ -565,7 +601,9 @@ public sealed class MainWindow : Window
         State(dot, current);
         again.Visibility = remove.Visibility = current == null ? Visibility.Collapsed : Visibility.Visible;
         bool on = current is { } v && (v.Connected || v.Chat.Active);
-        again.Content = on ? "Disconnect" : "Reconnect";
+        again.Content = chat?.Hosting == true ? "Members" : on ? "Disconnect" : "Reconnect";
+        if (chat is { IsGroup: true, Hosting: false }) again.Visibility = Visibility.Collapsed; // X leaves
+        remove.ToolTip = chat?.Hosting == true ? "Close the group" : chat?.IsGroup == true ? "Leave the group" : "Remove this chat";
         empty.Visibility = current == null || current.History.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -690,10 +728,11 @@ public sealed class MainWindow : Window
         System.Media.SystemSounds.Asterisk.Play();
     }
 
-    void Received(Chat chat, string text)
+    void Received(Chat chat, string who, string text)
     {
+        if (link?.Chats.Contains(chat) != true) return;
         Chime();
-        AddText(ViewOf(chat), chat.Name, text, mine: false);
+        AddText(ViewOf(chat), who, text, mine: false);
         if (autoCopy.IsChecked == true) Copy(text);
         Flash();
     }
@@ -756,7 +795,7 @@ public sealed class MainWindow : Window
         name.Children.Add(icon);
         name.Children.Add(label);
         var panel = new StackPanel { Background = Brushes.Transparent, MinWidth = 260 };
-        panel.Children.Add(Caption(item.Incoming ? "Received file" : "Sent file"));
+        panel.Children.Add(Caption(!item.Incoming ? "Sent file" : item.From.Length > 0 ? $"File from {item.From}" : "Received file"));
         panel.Children.Add(name);
         panel.Children.Add(bar);
         if (item.Incoming)

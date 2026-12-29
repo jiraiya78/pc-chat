@@ -71,8 +71,9 @@ public static class Program
             var atA = new List<string>();
             var atB = new List<string>();
             var items = new List<FileItem>();
-            a.TextReceived += (_, t) => atA.Add(t);
-            b.TextReceived += (_, t) => atB.Add(t);
+            var groupA = new List<string>();
+            a.TextReceived += (chat, who, t) => { if (chat.IsGroup) groupA.Add($"{who}: {t}"); else atA.Add(t); };
+            b.TextReceived += (_, _, t) => atB.Add(t);
             a.FileAdded += (_, i) => { lock (items) items.Add(i); };
             b.FileAdded += (_, i) => { lock (items) items.Add(i); };
 
@@ -118,8 +119,9 @@ public static class Program
             var c = new Link("C", Path.Combine(dir, "c-got"), 0, IPAddress.Loopback);
             var atC = new List<string>();
             var fromAt = new List<string>();
-            c.TextReceived += (_, t) => atC.Add(t);
-            b.TextReceived += (chat, t) => { if (t.StartsWith("from ")) fromAt.Add(chat.Name + ": " + t); };
+            var groupC = new List<string>();
+            c.TextReceived += (chat, who, t) => { if (chat.IsGroup) groupC.Add($"{who}: {t}"); else atC.Add(t); };
+            b.TextReceived += (chat, _, t) => { if (t.StartsWith("from ")) fromAt.Add(chat.Name + ": " + t); };
             var cb = c.Open("127.0.0.1", b.Port);
             _ = c.Connect(cb);
             Check("second device connects", await Wait(() => cb.Connected && b.Chats.Count(x => x.Connected) == 2));
@@ -138,6 +140,40 @@ public static class Program
 
             await Task.Delay(25_000);
             Check("still connected after 25 s idle", ab.Connected && ba.Connected && cb.Connected);
+
+            // A group hosted by b.
+            var atHost = new List<string>();
+            b.TextReceived += (chat, who, t) => { if (chat.IsGroup) atHost.Add($"{who}: {t}"); };
+            var group = b.HostGroup([ba, bc]);
+            Chat? Joined(Link l) => l.Chats.FirstOrDefault(x => x.IsGroup);
+            Check("members join the group", await Wait(() => Joined(a) is { Connected: true } && Joined(c) is { Connected: true }));
+            var ga = Joined(a)!;
+            var gc = Joined(c)!;
+            await a.SendText(ga, "hi all");
+            Check("a member's text reaches the host and the others", await Wait(() => atHost.SequenceEqual(["A: hi all"]) && groupC.SequenceEqual(["A: hi all"])) && groupA.Count == 0);
+            await b.SendText(group, "welcome");
+            Check("the host's text reaches everyone", await Wait(() => groupA.SequenceEqual(["B: welcome"]) && groupC.Contains("B: welcome")));
+            var shared = RandomNumberGenerator.GetBytes(3_000_000);
+            var fromC = Path.Combine(dir, "src", "shared.bin");
+            File.WriteAllBytes(fromC, shared);
+            var relayed = new List<FileItem>();
+            a.FileAdded += (chat, i) => { if (chat.IsGroup) lock (relayed) relayed.Add(i); };
+            await c.SendPaths(gc, [fromC]).WaitAsync(TimeSpan.FromSeconds(30));
+            var atHostFile = Path.Combine(got, "shared.bin");
+            var atAFile = Path.Combine(dir, "a-got", "shared.bin");
+            Check("a member's file reaches the host and the others", await Wait(() => File.Exists(atHostFile) && File.Exists(atAFile))
+                && File.ReadAllBytes(atAFile).SequenceEqual(shared) && relayed is [{ From: "C" }] && !File.Exists(Path.Combine(dir, "c-got", "shared.bin")));
+            File.WriteAllText(Path.Combine(dir, "src", "host.txt"), "from the host");
+            await b.SendPaths(group, [Path.Combine(dir, "src", "host.txt")]).WaitAsync(TimeSpan.FromSeconds(30));
+            Check("the host's file reaches everyone", await Wait(() => File.Exists(Path.Combine(dir, "a-got", "host.txt")) && File.Exists(Path.Combine(dir, "c-got", "host.txt"))));
+            a.DropForTest(ab);
+            Check("a member that drops leaves", await Wait(() => !ga.Connected));
+            Check("and is back after reconnecting", await Wait(() => ga.Connected) && a.Chats.Count(x => x.IsGroup) == 1);
+            c.Remove(gc);
+            Check("a member can leave", await Wait(() => group.People.Count == 1) && cb.Connected);
+            b.Remove(group);
+            Check("closing the group tells the members", await Wait(() => !ga.Connected) && ab.Connected);
+            a.Remove(ga);
 
             a.DropForTest(ab);
             Check("notices a dropped connection", await Wait(() => !ab.Connected));

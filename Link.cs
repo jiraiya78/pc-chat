@@ -17,6 +17,8 @@ public sealed class FileItem
     public string Path = "";
     public long Size, Done;
     public bool Incoming, Finished;
+    /// <summary>Who sent it, in a group.</summary>
+    public string From = "";
     public string? Error;
     /// <summary>Where the bytes come from when there is no file path (Android). Size must be set.</summary>
     public Func<Stream>? Open;
@@ -30,11 +32,23 @@ public sealed class Chat
     /// <summary>Where to connect to; 0 when only the other side has connected so far.</summary>
     public int Port { get; internal set; }
     public string Message { get; internal set; } = "Not connected";
-    public bool Connected => Session != null;
+    /// <summary>A group: hosted here, or joined through the chat with its host.</summary>
+    public bool IsGroup => Members != null || Via != null;
+    public bool Hosting => Members != null;
+    /// <summary>The chats in a group hosted here.</summary>
+    public IReadOnlyList<Chat> People => Members ?? [];
+    /// <summary>A connected device that can be put in a group (1.6 or later).</summary>
+    public bool CanGroup => !IsGroup && Session is { Groups: true };
+    public bool Connected => Members is { } all ? all.Any(m => m.Session != null)
+        : Via != null ? Joined && Via.Session != null
+        : Session != null;
     /// <summary>True while this side is connecting, connected or retrying.</summary>
     public bool Active => Outgoing != null;
 
     internal Link.Session? Session;
+    internal volatile Chat[]? Members;  // on the host; replaced, never changed
+    internal Chat? Via;                 // on a member: the chat with the host
+    internal bool Joined;
     internal CancellationTokenSource? Outgoing;
     internal string? Token;   // the incoming token the user said yes to, so a reconnect doesn't ask again
     internal readonly SemaphoreSlim Files = new(1); // one file at a time per chat, so a slow device doesn't hold up the others
@@ -45,14 +59,15 @@ public sealed class Chat
 /// The side that connected reconnects by itself if the network drops.</summary>
 public sealed class Link : IDisposable
 {
-    internal enum Kind : byte { Hello, Accept, Reject, Text, FileStart, FileChunk, FileEnd, FileAbort, Ping, Bye }
+    internal enum Kind : byte { Hello, Accept, Reject, Text, FileStart, FileChunk, FileEnd, FileAbort, Ping, Bye, Features, Group, GroupText, GroupLeave }
 
     const int Chunk = 1 << 17, MaxFrame = 8 << 20;
     public const int MaxText = 4 << 20;
     public const int DefaultPort = 53400;
 
     sealed record Hello(string Name, string Token);
-    sealed record Offer(string Name, long Size);
+    sealed record Offer(string Name, long Size, bool Group = false, string? From = null);
+    sealed record Roster(string[] Members, bool Closed);
 
     internal sealed class Session(TcpClient client, SslStream stream)
     {
@@ -63,6 +78,15 @@ public sealed class Link : IDisposable
         public string Peer = "", Token = "";
         public FileStream? File;
         public FileItem? Item;
+        public bool Groups;   // the other side understands group frames
+        public bool ForGroup; // the file being received is for the group
+        Task queue = Task.CompletedTask;
+
+        /// <summary>Sends without waiting, keeping the order, so one slow device doesn't hold up the reader.</summary>
+        public void Post(Kind kind, byte[] data)
+        {
+            lock (this) queue = queue.ContinueWith(_ => Send(kind, data), TaskScheduler.Default).Unwrap();
+        }
 
         public async Task Send(Kind kind, ReadOnlyMemory<byte> data)
         {
@@ -108,7 +132,7 @@ public sealed class Link : IDisposable
     // All events are raised on background threads.
     public Func<string, string, Task<bool>>? Ask;           // name, address → accept?
     public event Action<Chat, string, bool>? Status;        // chat, message, connected
-    public event Action<Chat, string>? TextReceived;
+    public event Action<Chat, string, string>? TextReceived; // chat, who, text
     public event Action<Chat, FileItem>? FileAdded;
 
     public List<Chat> Chats { get { lock (gate) return [.. chats]; } }
@@ -174,7 +198,7 @@ public sealed class Link : IDisposable
             lock (gate)
             {
                 chat = chats.Find(x => x.Token == s.Token)
-                    ?? chats.Find(x => !x.Connected && x.Name == s.Peer)
+                    ?? chats.Find(x => !x.IsGroup && !x.Connected && x.Name == s.Peer)
                     ?? chats.Find(x => !x.Connected && x.Active && x.Address == address);
                 if (chat == null) chats.Add(chat = new Chat());
                 retrying = chat.Outgoing; // they connected to us instead: stop trying from this side
@@ -204,10 +228,10 @@ public sealed class Link : IDisposable
     {
         lock (gate)
         {
-            bool Here(Chat c) => c.Address.Equals(host, StringComparison.OrdinalIgnoreCase) && (c.Port == 0 || c.Port == port);
+            bool Here(Chat c) => !c.IsGroup && c.Address.Equals(host, StringComparison.OrdinalIgnoreCase) && (c.Port == 0 || c.Port == port);
             var chat = chats.Find(c => c.Connected && Here(c))
                 ?? chats.Find(Here)
-                ?? (peerName == null ? null : chats.Find(c => !c.Connected && !c.Active && c.Name == peerName));
+                ?? (peerName == null ? null : chats.Find(c => !c.IsGroup && !c.Connected && !c.Active && c.Name == peerName));
             if (chat == null) chats.Add(chat = new Chat { Name = peerName ?? host });
             if (!chat.Connected && !chat.Active) { chat.Address = host; chat.Port = port; }
             return chat;
@@ -220,7 +244,7 @@ public sealed class Link : IDisposable
         CancellationTokenSource cts;
         lock (gate)
         {
-            if (chat.Connected || chat.Active || !chats.Contains(chat)) return;
+            if (chat.IsGroup || chat.Connected || chat.Active || !chats.Contains(chat)) return;
             cts = chat.Outgoing = new CancellationTokenSource();
         }
         try { await Keep(chat, cts); }
@@ -301,6 +325,7 @@ public sealed class Link : IDisposable
         old?.Close();
         Report(chat, $"Connected to {s.Peer}");
         _ = Heartbeat(s);
+        s.Post(Kind.Features, [1]);
         bool bye = false;
         try
         {
@@ -309,10 +334,14 @@ public sealed class Link : IDisposable
                 var (kind, data) = await s.Read(TimeSpan.FromSeconds(20));
                 switch (kind)
                 {
-                    case Kind.Text: TextReceived?.Invoke(chat, Encoding.UTF8.GetString(data)); break;
+                    case Kind.Text: TextReceived?.Invoke(chat, chat.Name, Encoding.UTF8.GetString(data)); break;
+                    case Kind.Features: s.Groups = true; Regroup(chat); break;
+                    case Kind.Group: Joined(chat, JsonSerializer.Deserialize<Roster>(data)!); break;
+                    case Kind.GroupText: GroupText(chat, data); break;
+                    case Kind.GroupLeave: Left(chat); break;
                     case Kind.FileStart: StartFile(chat, s, JsonSerializer.Deserialize<Offer>(data)!); break;
                     case Kind.FileChunk: WriteChunk(s, data); break;
-                    case Kind.FileEnd: EndFile(s, null); break;
+                    case Kind.FileEnd: var done = s.Item; EndFile(s, null); Relay(chat, s, done); break;
                     case Kind.FileAbort: EndFile(s, "the sender couldn't read it"); break;
                     case Kind.Bye: bye = true; break;
                 }
@@ -347,6 +376,7 @@ public sealed class Link : IDisposable
 
     public void Disconnect(Chat chat)
     {
+        if (chat.IsGroup) return; // a group has no connection of its own: Remove closes or leaves it
         Session? s;
         CancellationTokenSource? trying;
         lock (gate) { s = chat.Session; chat.Session = null; chat.Token = null; trying = chat.Outgoing; chat.Outgoing = null; }
@@ -360,10 +390,28 @@ public sealed class Link : IDisposable
         Report(chat, "Not connected");
     }
 
-    /// <summary>Disconnects and takes the chat off the list.</summary>
+    /// <summary>Takes the chat off the list: disconnects a device, closes a hosted group, leaves a joined one.</summary>
     public void Remove(Chat chat)
     {
-        Disconnect(chat);
+        if (chat.Hosting)
+        {
+            var gone = Pack(new Roster([], true));
+            foreach (var m in chat.People) m.Session?.Post(Kind.Group, gone);
+        }
+        else if (chat.Via is { } host) host.Session?.Post(Kind.GroupLeave, []);
+        else
+        {
+            Disconnect(chat);
+            Chat? joined, hosted;
+            lock (gate)
+            {
+                joined = chats.Find(c => c.Via == chat);
+                hosted = chats.Find(c => c.People.Contains(chat));
+                if (joined != null) chats.Remove(joined); // it came through this device
+                if (hosted != null) hosted.Members = hosted.People.Where(m => m != chat).ToArray();
+            }
+            if (hosted != null) Announce(hosted);
+        }
         lock (gate) chats.Remove(chat);
     }
 
@@ -371,16 +419,120 @@ public sealed class Link : IDisposable
     {
         chat.Message = message;
         Status?.Invoke(chat, message, chat.Connected);
+        if (chat.IsGroup) return;
+        // The groups this device is part of change with it.
+        Chat? joined, hosted;
+        lock (gate)
+        {
+            joined = chats.Find(c => c.Via == chat);
+            hosted = chats.Find(c => c.People.Contains(chat));
+        }
+        if (joined != null && !chat.Connected && joined.Joined)
+        {
+            joined.Joined = false;
+            Report(joined, "Not connected");
+        }
+        if (hosted != null && !chat.Connected) Announce(hosted);
+    }
+
+    // ── Groups ──
+
+    static byte[] Pack(Roster roster) => JsonSerializer.SerializeToUtf8Bytes(roster);
+    static byte[] Pack(string from, string text) => Encoding.UTF8.GetBytes(from.Replace("\0", "") + "\0" + text);
+
+    /// <summary>Makes the group this device hosts, or changes who is in it. There is one.</summary>
+    public Chat HostGroup(IReadOnlyCollection<Chat> members)
+    {
+        Chat group;
+        Chat[] dropped;
+        lock (gate)
+        {
+            if (chats.Find(c => c.Hosting) is { } found) group = found;
+            else chats.Add(group = new Chat { Name = "Group", Members = [] });
+            dropped = group.People.Where(m => !members.Contains(m)).ToArray();
+            group.Members = members.Where(m => !m.IsGroup && chats.Contains(m)).ToArray();
+        }
+        var gone = Pack(new Roster([], true));
+        foreach (var m in dropped) m.Session?.Post(Kind.Group, gone);
+        Announce(group);
+        return group;
+    }
+
+    /// <summary>Tells everyone in a hosted group who is in it.</summary>
+    void Announce(Chat group)
+    {
+        var here = group.People.Where(m => m.CanGroup).ToArray();
+        var roster = Pack(new Roster([name, .. here.Select(m => m.Name)], false));
+        foreach (var m in here) m.Session?.Post(Kind.Group, roster);
+        Report(group, here.Length > 0 ? "With " + string.Join(", ", here.Select(m => m.Name)) : "Nobody is connected");
+    }
+
+    /// <summary>A device (re)connected: put it back if it belongs to the group.</summary>
+    void Regroup(Chat chat)
+    {
+        Chat? hosted;
+        lock (gate) hosted = chats.Find(c => c.People.Contains(chat));
+        if (hosted != null) Announce(hosted);
+        Report(chat, chat.Message); // the window may want to know it can be grouped now
+    }
+
+    /// <summary>On a member: the host says who is in the group.</summary>
+    void Joined(Chat host, Roster roster)
+    {
+        Chat? group;
+        lock (gate)
+        {
+            group = chats.Find(c => c.Via == host);
+            if (group == null && !roster.Closed && chats.Contains(host)) chats.Add(group = new Chat { Via = host });
+        }
+        if (group == null) return;
+        group.Name = $"Group ({host.Name})";
+        group.Joined = !roster.Closed;
+        Report(group, roster.Closed ? "The host closed the group, or took you out" : "With " + string.Join(", ", (roster.Members ?? []).Where(m => m != name)));
+    }
+
+    void GroupText(Chat from, byte[] data)
+    {
+        var parts = Encoding.UTF8.GetString(data).Split('\0', 2);
+        if (parts.Length != 2) return;
+        Chat? group;
+        lock (gate) group = chats.Find(c => c.Via == from) ?? chats.Find(c => c.People.Contains(from));
+        if (group == null) return;
+        if (!group.Hosting) { TextReceived?.Invoke(group, parts[0], parts[1]); return; }
+        // The host says who it is from, not the sender.
+        TextReceived?.Invoke(group, from.Name, parts[1]);
+        var relay = Pack(from.Name, parts[1]);
+        foreach (var m in group.People)
+            if (m != from && m.CanGroup) m.Session?.Post(Kind.GroupText, relay);
+    }
+
+    void Left(Chat member)
+    {
+        Chat? group;
+        lock (gate)
+        {
+            group = chats.Find(c => c.People.Contains(member));
+            if (group != null) group.Members = group.People.Where(m => m != member).ToArray();
+        }
+        if (group != null) Announce(group);
     }
 
     // ── Sending ──
 
     public async Task<bool> SendText(Chat chat, string text)
     {
-        var s = chat.Session;
         var bytes = Encoding.UTF8.GetBytes(text);
-        if (s == null || bytes.Length > MaxText) return false;
-        try { await s.Send(Kind.Text, bytes); return true; }
+        if (bytes.Length > MaxText) return false;
+        if (chat.Hosting)
+        {
+            var packed = Pack(name, text);
+            var to = chat.People.Where(m => m.CanGroup).ToArray();
+            foreach (var m in to) m.Session?.Post(Kind.GroupText, packed);
+            return to.Length > 0;
+        }
+        var s = chat.Via is { } host ? (chat.Joined ? host.Session : null) : chat.Session;
+        if (s == null) return false;
+        try { await s.Send(chat.Via == null ? Kind.Text : Kind.GroupText, chat.Via == null ? bytes : Pack(name, text)); return true; }
         catch { s.Close(); return false; }
     }
 
@@ -389,15 +541,51 @@ public sealed class Link : IDisposable
 
     public async Task SendItems(Chat chat, IReadOnlyList<FileItem> list)
     {
-        var s = chat.Session;
-        if (s == null) return;
+        if (!chat.Connected) return;
         foreach (var item in list) FileAdded?.Invoke(chat, item);
         foreach (var item in list)
         {
-            await chat.Files.WaitAsync();
-            try { await SendFile(s, item); }
-            finally { item.Finished = true; chat.Files.Release(); }
+            if (chat.Hosting) await ToAll(chat.People.Where(m => m.CanGroup), item, name);
+            else
+            {
+                var device = chat.Via ?? chat;
+                if (device.Session is { } s) await Queue(device, s, item, chat.Via != null, null);
+                else item.Error = "connection lost";
+            }
+            item.Finished = true;
         }
+    }
+
+    static async Task Queue(Chat device, Session s, FileItem item, bool group, string? from)
+    {
+        await device.Files.WaitAsync();
+        try { await SendFile(s, item, group, from); }
+        finally { item.Finished = true; device.Files.Release(); }
+    }
+
+    /// <summary>One file to each group member at once; the item shown follows the slowest.</summary>
+    static async Task ToAll(IEnumerable<Chat> members, FileItem item, string from)
+    {
+        var copies = new List<(Chat Member, FileItem Item)>();
+        var sends = new List<Task>();
+        foreach (var m in members)
+        {
+            if (m.Session is not { } s) continue;
+            var copy = new FileItem { Name = item.Name, Path = item.Path, Size = item.Size, Open = item.Open };
+            copies.Add((m, copy));
+            sends.Add(Queue(m, s, copy, true, from));
+        }
+        if (sends.Count == 0) { item.Error = "nobody is connected"; return; }
+        var all = Task.WhenAll(sends);
+        while (!all.IsCompleted)
+        {
+            item.Done = copies.Min(c => c.Item.Done);
+            await Task.WhenAny(all, Task.Delay(100));
+        }
+        await all;
+        item.Done = copies.Min(c => c.Item.Done);
+        var failed = copies.Where(c => c.Item.Error != null).ToList();
+        if (failed.Count > 0) item.Error = string.Join(", ", failed.Select(c => $"{c.Member.Name}: {c.Item.Error}"));
     }
 
     static List<FileItem> Collect(IEnumerable<string> paths)
@@ -418,7 +606,7 @@ public sealed class Link : IDisposable
         return list;
     }
 
-    static async Task SendFile(Session s, FileItem item)
+    static async Task SendFile(Session s, FileItem item, bool group, string? from)
     {
         if (s.Cts.IsCancellationRequested) { item.Error = "connection lost"; return; }
         bool started = false;
@@ -426,7 +614,7 @@ public sealed class Link : IDisposable
         {
             await using var fs = item.Open?.Invoke() ?? new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, Chunk, true);
             if (item.Open == null) item.Size = fs.Length;
-            await s.Send(Kind.FileStart, JsonSerializer.SerializeToUtf8Bytes(new Offer(item.Name, item.Size)));
+            await s.Send(Kind.FileStart, JsonSerializer.SerializeToUtf8Bytes(new Offer(item.Name, item.Size, group, from)));
             started = true;
             var buffer = new byte[Chunk];
             while (item.Done < item.Size)
@@ -452,8 +640,12 @@ public sealed class Link : IDisposable
         EndFile(s, "interrupted");
         var safe = SafeName(offer.Name);
         if (safe.Length == 0) safe = "file";
+        Chat? group = null;
+        if (offer.Group) lock (gate) group = chats.Find(c => c.Via == chat) ?? chats.Find(c => c.People.Contains(chat));
+        s.ForGroup = group != null;
         var item = s.Item = new FileItem { Name = safe, Size = offer.Size, Incoming = true };
-        FileAdded?.Invoke(chat, item);
+        if (group != null) item.From = group.Hosting ? chat.Name : offer.From ?? chat.Name;
+        FileAdded?.Invoke(group ?? chat, item);
         try
         {
             lock (naming)
@@ -464,6 +656,18 @@ public sealed class Link : IDisposable
             }
         }
         catch (Exception ex) { item.Error = ex.Message; }
+    }
+
+    /// <summary>On the host: a group file that arrived goes on to everyone else.</summary>
+    void Relay(Chat from, Session s, FileItem? got)
+    {
+        if (!s.ForGroup || got is not { Error: null, Finished: true }) return;
+        Chat? group;
+        lock (gate) group = chats.Find(c => c.People.Contains(from));
+        if (group == null) return;
+        var item = new FileItem { Name = got.Name, Path = got.Path, Size = got.Size };
+        var to = group.People.Where(m => m != from && m.CanGroup).ToArray();
+        if (to.Length > 0) _ = Task.Run(() => ToAll(to, item, from.Name));
     }
 
     void WriteChunk(Session s, byte[] data)

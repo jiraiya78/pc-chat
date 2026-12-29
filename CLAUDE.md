@@ -1,6 +1,6 @@
 # PC-Chat
 
-Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.5.0**.
+Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.6.0**.
 
 ## Commands
 - Build: `dotnet build -c Release`
@@ -44,7 +44,8 @@ README.md       what the app is and how to build it
 - Incoming connections need a Yes on the receiving PC. The certificate is made fresh each run and not verified on first connect (so no protection against an active attacker on the LAN); it is pinned for reconnects.
 - Theme follows Windows until the user toggles it; the choice is in `%APPDATA%\PC-Chat\theme.txt`. Animations are off when Windows has them off.
 - Folders open through the shell, so the default file manager (e.g. MinExplorer) gets them. "Show in folder" selects the file only when that is File Explorer.
-- Several chats at once, one per device (no group chat). The protocol is unchanged, so 1.4.x peers still work (they refuse a second connection).
+- Several chats at once, one per device; 1.4.x peers still work (they refuse a second connection).
+- Group chat (1.6.0): one group per host PC, star-shaped. Members send to the host, which relays; files are saved on the host first. Added frame kinds (Features, Group, GroupText, GroupLeave) and Offer.Group/From; older peers ignore them and can't be added. Only the PC can host; Android can join.
 - A chat stays listed after disconnecting until removed (X); history is in memory only. A device that comes back is matched by token, then by name, so two devices with the same name can share a disconnected chat.
 - Received files go to `Downloads\PC-Chat`, never overwriting.
 
@@ -81,7 +82,14 @@ README.md       what the app is and how to build it
 - Update button on both apps (sidebar on PC, header on phone): compares with the latest GitHub release tag (`vX.Y.Z`) and opens the download in the browser; no self-replacing. Release assets must keep the names PC-Chat.exe and PC-Chat.apk. The GitHub request was checked (returns 1.4.2); the buttons have not been pressed.
 - PC build is in publish\ (publish-new\ was in use). 
 
+- 1.6.0 (2026-12-29, released): group chat (PC "New group" button; host shows "Members"), Android TV remote support (focus rings, chips updated in place, one-line box with Send key on TV, leanback launcher and banner). Self-test (33 checks, includes the group) passes; both builds clean; APK manifest has the leanback launcher. Not tried: any Android or TV screen (no device or TV emulator image here), a group between real devices.
+- PC exe and release-signed APK are in publish\.
+
 ## Todo
+- [ ] Try the group on real devices, and the TV remote on an Android TV
+- [x] 2026-12-29: released v1.6.0 (demo media still from 1.5.0; the only visible change is the group button)
+- [ ] Try the update button from 1.5.0 to 1.6.0 (PC and phone)
+- Pushing: plain `git push` uses another account (turtlerockcreative) and gets 403; use `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push`
 - [ ] Try 1.5.0 on real devices: two or more chats at once; on the phone the chips, share picker and notifications
 - [x] 2026-12-29: released v1.5.0 (PC-Chat.exe, PC-Chat.apk), website and demo media updated; demo renders at scale 1.1 so two wider windows fit 1920
 - [ ] Test by hand: Share from another app, tap to open a received file, light theme, reconnect after Wi-Fi drops, against the real PC app

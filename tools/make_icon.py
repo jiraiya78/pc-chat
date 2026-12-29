@@ -1,6 +1,6 @@
 """Draws app.ico: a cream chat bubble on a desert-brown rounded tile. Needs Pillow."""
 from pathlib import Path
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 BROWN, DEEP, CREAM = (0x99, 0x60, 0x3A), (0x7C, 0x4A, 0x2A), (0xFF, 0xF6, 0xE8)
 root = Path(__file__).resolve().parent.parent
@@ -34,3 +34,10 @@ images = [draw(s) for s in sizes]
 images[-1].save(root / "app.ico", sizes=[(s, s) for s in sizes], append_images=images[:-1])
 (root / "docs").mkdir(exist_ok=True)
 draw(256).save(root / "docs" / "icon.png")
+
+# Android TV shows a wide banner on the home screen instead of the icon.
+banner = Image.new("RGB", (320, 180), (0x21, 0x1B, 0x15))
+tile = draw(96)
+banner.paste(tile, (26, 42), tile)
+ImageDraw.Draw(banner).text((136, 90), "PC-Chat", font=ImageFont.truetype(str(root / "Fonts" / "Inter-SemiBold.ttf"), 40), fill=CREAM, anchor="lm")
+banner.save(root / "docs" / "banner.png")
