@@ -22,20 +22,39 @@ public sealed class FileItem
     public Func<Stream>? Open;
 }
 
-/// <summary>The connection to the other PC: one TLS socket that stays open, carrying text and files both ways.
+/// <summary>One conversation with another device. It stays in the list after it disconnects, until removed.</summary>
+public sealed class Chat
+{
+    public string Name { get; internal set; } = "";
+    public string Address { get; internal set; } = "";
+    /// <summary>Where to connect to; 0 when only the other side has connected so far.</summary>
+    public int Port { get; internal set; }
+    public string Message { get; internal set; } = "Not connected";
+    public bool Connected => Session != null;
+    /// <summary>True while this side is connecting, connected or retrying.</summary>
+    public bool Active => Outgoing != null;
+
+    internal Link.Session? Session;
+    internal CancellationTokenSource? Outgoing;
+    internal string? Token;   // the incoming token the user said yes to, so a reconnect doesn't ask again
+    internal readonly SemaphoreSlim Files = new(1); // one file at a time per chat, so a slow device doesn't hold up the others
+}
+
+/// <summary>The connections to other devices: one TLS socket per chat that stays open, carrying text and files both ways.
 /// Frames are [type:1][length:4][payload]; files travel in chunks, so text still gets through during a big one.
 /// The side that connected reconnects by itself if the network drops.</summary>
 public sealed class Link : IDisposable
 {
-    enum Kind : byte { Hello, Accept, Reject, Text, FileStart, FileChunk, FileEnd, FileAbort, Ping, Bye }
+    internal enum Kind : byte { Hello, Accept, Reject, Text, FileStart, FileChunk, FileEnd, FileAbort, Ping, Bye }
 
     const int Chunk = 1 << 17, MaxFrame = 8 << 20;
     public const int MaxText = 4 << 20;
+    public const int DefaultPort = 53400;
 
     sealed record Hello(string Name, string Token);
     sealed record Offer(string Name, long Size);
 
-    sealed class Session(TcpClient client, SslStream stream)
+    internal sealed class Session(TcpClient client, SslStream stream)
     {
         public readonly TcpClient Client = client;
         public readonly SslStream Stream = stream;
@@ -80,25 +99,20 @@ public sealed class Link : IDisposable
     readonly TcpListener listener;
     readonly X509Certificate2 certificate = MakeCertificate();
     readonly object gate = new();
-    readonly SemaphoreSlim files = new(1);
-    readonly HashSet<string> accepted = new();   // tokens the user said yes to, so a reconnect doesn't ask again
-    Session? session;
-    CancellationTokenSource? outgoing;
+    readonly object naming = new(); // two chats can receive files with the same name at once
+    readonly List<Chat> chats = new();
 
     public string DownloadFolder;
     public int Port { get; }
 
     // All events are raised on background threads.
     public Func<string, string, Task<bool>>? Ask;           // name, address → accept?
-    public event Action<string, bool>? Status;              // message, connected
-    public event Action<string>? TextReceived;
-    public event Action<FileItem>? FileAdded;
+    public event Action<Chat, string, bool>? Status;        // chat, message, connected
+    public event Action<Chat, string>? TextReceived;
+    public event Action<Chat, FileItem>? FileAdded;
 
-    public bool Connected => session != null;
-    /// <summary>True while this side is connecting, connected or retrying.</summary>
-    public bool Active => outgoing != null;
-    internal void DropForTest() => session?.Close();
-    public string Peer => session?.Peer ?? "";
+    public List<Chat> Chats { get { lock (gate) return [.. chats]; } }
+    internal void DropForTest(Chat chat) => chat.Session?.Close();
 
     public Link(string name, string downloadFolder, int port, IPAddress? bind = null)
     {
@@ -151,19 +165,27 @@ public sealed class Link : IDisposable
             s.Token = hello.Token;
 
             bool known;
-            lock (gate)
-            {
-                known = accepted.Contains(hello.Token);
-                if (!known && session != null) { _ = Refuse(s, "busy with another connection"); return; }
-            }
+            lock (gate) known = chats.Any(x => x.Token == s.Token);
             if (!known && !(Ask != null && await Ask(hello.Name, address))) { await Refuse(s, "declined"); return; }
+
+            // The same device coming back gets its old chat again.
+            Chat? chat;
+            CancellationTokenSource? retrying;
             lock (gate)
             {
-                if (session != null && session.Token != s.Token) { _ = Refuse(s, "busy with another connection"); return; }
-                accepted.Add(s.Token);
+                chat = chats.Find(x => x.Token == s.Token)
+                    ?? chats.Find(x => !x.Connected && x.Name == s.Peer)
+                    ?? chats.Find(x => !x.Connected && x.Active && x.Address == address);
+                if (chat == null) chats.Add(chat = new Chat());
+                retrying = chat.Outgoing; // they connected to us instead: stop trying from this side
+                chat.Outgoing = null;
+                chat.Token = s.Token;
+                chat.Name = s.Peer;
+                if (chat.Address != address) { chat.Address = address; chat.Port = 0; }
             }
+            retrying?.Cancel();
             await s.Send(Kind.Accept, Encoding.UTF8.GetBytes(name));
-            await Run(s);
+            await Run(chat, s);
         }
         catch { s?.Close(); c.Close(); }
     }
@@ -177,17 +199,39 @@ public sealed class Link : IDisposable
 
     // ── Outgoing ──
 
-    public async Task Connect(string host, int port)
+    /// <summary>The chat for this address, made if there is none. Connect it next.</summary>
+    public Chat Open(string host, int port, string? peerName = null)
     {
-        Disconnect();
-        var cts = outgoing = new CancellationTokenSource();
-        try { await Keep(host, port, cts); }
-        finally { if (outgoing == cts) outgoing = null; }
+        lock (gate)
+        {
+            bool Here(Chat c) => c.Address.Equals(host, StringComparison.OrdinalIgnoreCase) && (c.Port == 0 || c.Port == port);
+            var chat = chats.Find(c => c.Connected && Here(c))
+                ?? chats.Find(Here)
+                ?? (peerName == null ? null : chats.Find(c => !c.Connected && !c.Active && c.Name == peerName));
+            if (chat == null) chats.Add(chat = new Chat { Name = peerName ?? host });
+            if (!chat.Connected && !chat.Active) { chat.Address = host; chat.Port = port; }
+            return chat;
+        }
+    }
+
+    /// <summary>Returns when the connection is over for good; at once if the chat is already connected or connecting.</summary>
+    public async Task Connect(Chat chat)
+    {
+        CancellationTokenSource cts;
+        lock (gate)
+        {
+            if (chat.Connected || chat.Active || !chats.Contains(chat)) return;
+            cts = chat.Outgoing = new CancellationTokenSource();
+        }
+        try { await Keep(chat, cts); }
+        finally { lock (gate) if (chat.Outgoing == cts) chat.Outgoing = null; }
     }
 
     /// <summary>Connects, and reconnects until disconnected by either side.</summary>
-    async Task Keep(string host, int port, CancellationTokenSource cts)
+    async Task Keep(Chat chat, CancellationTokenSource cts)
     {
+        var host = chat.Address;
+        var port = chat.Port == 0 ? DefaultPort : chat.Port;
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         string? pinned = null; // the other side's certificate, so a reconnect can't be answered by someone else
         bool was = false;
@@ -196,7 +240,7 @@ public sealed class Link : IDisposable
             Session? s = null;
             try
             {
-                Report(was ? $"Reconnecting to {host}…" : $"Connecting to {host}… (accept on the other PC)");
+                Report(chat, was ? $"Reconnecting to {host}…" : $"Connecting to {host}… (accept on the other PC)");
                 var c = await Client(host, cts.Token);
                 using (var t = CancellationTokenSource.CreateLinkedTokenSource(cts.Token))
                 {
@@ -217,19 +261,21 @@ public sealed class Link : IDisposable
                 if (kind != Kind.Accept)
                 {
                     s.Close();
-                    Report($"{host}: {Encoding.UTF8.GetString(data)}");
+                    Report(chat, $"{host}: {Encoding.UTF8.GetString(data)}");
                     return;
                 }
                 pinned = seen;
                 s.Peer = Encoding.UTF8.GetString(data);
                 was = true;
-                if (await Run(s)) return; // the other side pressed Disconnect
+                if (cts.IsCancellationRequested) { s.Close(); return; }
+                chat.Name = s.Peer;
+                if (await Run(chat, s)) return; // the other side pressed Disconnect
             }
             catch (Exception ex)
             {
                 s?.Close();
                 if (cts.IsCancellationRequested) return;
-                if (!was) { Report($"Couldn't connect to {host}: {ex.Message}"); return; }
+                if (!was) { Report(chat, $"Couldn't connect to {host}: {ex.Message}"); return; }
             }
             try { await Task.Delay(3000, cts.Token); }
             catch (OperationCanceledException) { return; }
@@ -248,12 +294,12 @@ public sealed class Link : IDisposable
     // ── Connected ──
 
     /// <summary>Reads until the connection ends. True when the other side said goodbye.</summary>
-    async Task<bool> Run(Session s)
+    async Task<bool> Run(Chat chat, Session s)
     {
         Session? old;
-        lock (gate) { old = session; session = s; }
+        lock (gate) { old = chat.Session; chat.Session = s; }
         old?.Close();
-        Report($"Connected to {s.Peer}");
+        Report(chat, $"Connected to {s.Peer}");
         _ = Heartbeat(s);
         bool bye = false;
         try
@@ -263,8 +309,8 @@ public sealed class Link : IDisposable
                 var (kind, data) = await s.Read(TimeSpan.FromSeconds(20));
                 switch (kind)
                 {
-                    case Kind.Text: TextReceived?.Invoke(Encoding.UTF8.GetString(data)); break;
-                    case Kind.FileStart: StartFile(s, JsonSerializer.Deserialize<Offer>(data)!); break;
+                    case Kind.Text: TextReceived?.Invoke(chat, Encoding.UTF8.GetString(data)); break;
+                    case Kind.FileStart: StartFile(chat, s, JsonSerializer.Deserialize<Offer>(data)!); break;
                     case Kind.FileChunk: WriteChunk(s, data); break;
                     case Kind.FileEnd: EndFile(s, null); break;
                     case Kind.FileAbort: EndFile(s, "the sender couldn't read it"); break;
@@ -278,11 +324,11 @@ public sealed class Link : IDisposable
         bool current;
         lock (gate)
         {
-            current = session == s;
-            if (current) session = null;
-            if (bye) accepted.Remove(s.Token);
+            current = chat.Session == s;
+            if (current) chat.Session = null;
+            if (bye && chat.Token == s.Token) chat.Token = null;
         }
-        if (current) Report(bye ? $"{s.Peer} disconnected" : $"Lost connection to {s.Peer}");
+        if (current) Report(chat, bye ? $"{s.Peer} disconnected" : $"Lost connection to {s.Peer}");
         return bye;
     }
 
@@ -299,27 +345,39 @@ public sealed class Link : IDisposable
         catch { s.Close(); }
     }
 
-    public void Disconnect()
+    public void Disconnect(Chat chat)
     {
-        outgoing?.Cancel();
-        outgoing = null;
         Session? s;
-        lock (gate) { s = session; session = null; accepted.Clear(); }
+        CancellationTokenSource? trying;
+        lock (gate) { s = chat.Session; chat.Session = null; chat.Token = null; trying = chat.Outgoing; chat.Outgoing = null; }
+        // Say goodbye before cancelling, which closes the socket.
         if (s != null)
         {
             try { Task.Run(() => s.Send(Kind.Bye, default)).Wait(1000); } catch { }
             s.Close();
         }
-        Report("Not connected");
+        trying?.Cancel();
+        Report(chat, "Not connected");
     }
 
-    void Report(string message) => Status?.Invoke(message, Connected);
+    /// <summary>Disconnects and takes the chat off the list.</summary>
+    public void Remove(Chat chat)
+    {
+        Disconnect(chat);
+        lock (gate) chats.Remove(chat);
+    }
+
+    void Report(Chat chat, string message)
+    {
+        chat.Message = message;
+        Status?.Invoke(chat, message, chat.Connected);
+    }
 
     // ── Sending ──
 
-    public async Task<bool> SendText(string text)
+    public async Task<bool> SendText(Chat chat, string text)
     {
-        var s = session;
+        var s = chat.Session;
         var bytes = Encoding.UTF8.GetBytes(text);
         if (s == null || bytes.Length > MaxText) return false;
         try { await s.Send(Kind.Text, bytes); return true; }
@@ -327,18 +385,18 @@ public sealed class Link : IDisposable
     }
 
     /// <summary>Sends files and folders (folder structure is kept), one file at a time.</summary>
-    public async Task SendPaths(IEnumerable<string> paths) => await SendItems(await Task.Run(() => Collect(paths)));
+    public async Task SendPaths(Chat chat, IEnumerable<string> paths) => await SendItems(chat, await Task.Run(() => Collect(paths)));
 
-    public async Task SendItems(IReadOnlyList<FileItem> list)
+    public async Task SendItems(Chat chat, IReadOnlyList<FileItem> list)
     {
-        var s = session;
+        var s = chat.Session;
         if (s == null) return;
-        foreach (var item in list) FileAdded?.Invoke(item);
+        foreach (var item in list) FileAdded?.Invoke(chat, item);
         foreach (var item in list)
         {
-            await files.WaitAsync();
+            await chat.Files.WaitAsync();
             try { await SendFile(s, item); }
-            finally { item.Finished = true; files.Release(); }
+            finally { item.Finished = true; chat.Files.Release(); }
         }
     }
 
@@ -389,23 +447,26 @@ public sealed class Link : IDisposable
 
     // ── Receiving ──
 
-    void StartFile(Session s, Offer offer)
+    void StartFile(Chat chat, Session s, Offer offer)
     {
         EndFile(s, "interrupted");
         var safe = SafeName(offer.Name);
         if (safe.Length == 0) safe = "file";
         var item = s.Item = new FileItem { Name = safe, Size = offer.Size, Incoming = true };
-        FileAdded?.Invoke(item);
+        FileAdded?.Invoke(chat, item);
         try
         {
-            item.Path = Unique(Path.Combine(DownloadFolder, safe.Replace('/', Path.DirectorySeparatorChar)));
-            Directory.CreateDirectory(Path.GetDirectoryName(item.Path)!);
-            s.File = new FileStream(item.Path + ".part", FileMode.Create, FileAccess.Write, FileShare.None, Chunk);
+            lock (naming)
+            {
+                item.Path = Unique(Path.Combine(DownloadFolder, safe.Replace('/', Path.DirectorySeparatorChar)));
+                Directory.CreateDirectory(Path.GetDirectoryName(item.Path)!);
+                s.File = new FileStream(item.Path + ".part", FileMode.CreateNew, FileAccess.Write, FileShare.None, Chunk);
+            }
         }
         catch (Exception ex) { item.Error = ex.Message; }
     }
 
-    static void WriteChunk(Session s, byte[] data)
+    void WriteChunk(Session s, byte[] data)
     {
         if (s.File == null || s.Item == null) return;
         try
@@ -417,7 +478,7 @@ public sealed class Link : IDisposable
         catch (Exception ex) { EndFile(s, ex.Message); }
     }
 
-    static void EndFile(Session s, string? error)
+    void EndFile(Session s, string? error)
     {
         var item = s.Item;
         if (item == null) return;
@@ -430,8 +491,12 @@ public sealed class Link : IDisposable
                 if (error == null && item.Done != item.Size) error = "incomplete";
                 if (error == null)
                 {
-                    if (Path.Exists(item.Path)) item.Path = Unique(item.Path);
-                    File.Move(item.Path + ".part", item.Path);
+                    lock (naming)
+                    {
+                        var part = item.Path + ".part";
+                        if (Path.Exists(item.Path)) item.Path = Unique(item.Path);
+                        File.Move(part, item.Path);
+                    }
                 }
                 else File.Delete(item.Path + ".part");
             }
@@ -472,7 +537,7 @@ public sealed class Link : IDisposable
 
     public void Dispose()
     {
-        Disconnect();
         listener.Stop();
+        foreach (var chat in Chats) Disconnect(chat);
     }
 }

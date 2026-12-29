@@ -4,7 +4,7 @@
 
 **[Download for Windows and Android](https://jiraiya78.github.io/pc-chat/)**
 
-PC-Chat is a small app for Windows and Android that sends text and files between two devices on the same local network, over one connection that stays open until you disconnect.
+PC-Chat is a small app for Windows and Android that sends text and files between two devices on the same local network, over a connection that stays open until you disconnect. It can hold several at once, one chat per device.
 
 ![PC-Chat demo: two windows connect, send multi-line text and files, then switch to the dark theme](docs/demo.gif)
 
@@ -26,7 +26,8 @@ PC-Chat is a small app for Windows and Android that sends text and files between
 
 ## Requirements and limits
 - Two Windows 64-bit PCs on the same local network (developed and used on Windows 11)
-- One connection at a time: two PCs, not a group
+- Several chats at once, each between two devices (no group chat)
+- No automatic updates: the update button asks GitHub for the latest release only when you press it
 - A file interrupted by a dropped connection is not resumed; send it again
 - The first connection does not verify the other PC's identity, so use it on a network you trust, not public Wi-Fi
 - The phone app needs Android 11 or later and the same network as the PC

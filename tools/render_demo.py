@@ -22,7 +22,7 @@ title, small, keyfont, big = font("Inter-SemiBold.ttf", 40), font("Inter-Medium.
 icon = Image.open(docs / "icon.png").convert("RGBA")
 tiny = icon.resize((28, 28), Image.LANCZOS)
 BACK, INK, MUTED = (0xE7, 0xD6, 0xBC), (0x3F, 0x2D, 0x1D), (0x7E, 0x65, 0x4C)
-XS, TOP, BAR = (180, 990), 82, 44
+XS, TOP, BAR = (39, 979), 82, 44
 
 
 def window(canvas, x, content, name):
@@ -81,7 +81,7 @@ def frame_at(t):
     d = ImageDraw.Draw(img, "RGBA")
     for k in keys:
         if 0 <= t - k["t"] + 0.15 < 1.2:
-            cx, cy = XS[k["win"]] + 375, H - 190
+            cx, cy = XS[k["win"]] + 450, H - 190
             wide = d.textlength(k["text"], font=keyfont) / 2 + 28
             d.rounded_rectangle([cx - wide, cy - 30, cx + wide, cy + 30], radius=12, fill=(63, 45, 29, 235))
             d.text((cx, cy), k["text"], font=keyfont, fill=(255, 246, 232), anchor="mm")
@@ -110,7 +110,7 @@ def end_card():
     img.paste(large, (W // 2 - 110, 230), large)
     d = ImageDraw.Draw(img)
     d.text((W / 2, 560), "PC-Chat", font=big, fill=INK, anchor="mm")
-    d.text((W / 2, 660), "Text and files between two Windows PCs on the same network", font=title, fill=INK, anchor="mm")
+    d.text((W / 2, 660), "Text and files between your devices on the same network", font=title, fill=INK, anchor="mm")
     d.text((W / 2, 740), "github.com/jiraiya78/pc-chat", font=keyfont, fill=MUTED, anchor="mm")
     return img
 

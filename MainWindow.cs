@@ -14,8 +14,6 @@ public sealed record Rig(string Name, string Folder, string ShownAddress);
 
 public sealed class MainWindow : Window
 {
-    const int DefaultPort = 53400;
-
     internal readonly Link? link;
     readonly Rig? rig;
     readonly Discovery? discovery;
@@ -24,7 +22,32 @@ public sealed class MainWindow : Window
     readonly TextBlock status = new() { FontSize = 13.5, TextWrapping = TextWrapping.Wrap };
     readonly TextBlock own = new() { FontSize = 13.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(15, 1, 0, 0) };
     readonly System.Windows.Shapes.Ellipse dot = new() { Width = 8, Height = 8, Margin = new Thickness(0, 5, 7, 0), VerticalAlignment = VerticalAlignment.Top };
-    readonly StackPanel history = new() { Margin = new Thickness(16, 14, 12, 6) };
+    /// <summary>A chat as the window shows it: its row in the side list, its messages and what was being typed.</summary>
+    sealed class View(Chat chat)
+    {
+        public readonly Chat Chat = chat;
+        public readonly StackPanel History = new() { Margin = new Thickness(16, 14, 12, 6) };
+        public readonly Button Item = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(10, 8, 8, 8), Margin = new Thickness(0, 0, 0, 2) };
+        public readonly System.Windows.Shapes.Ellipse Dot = new() { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        public readonly TextBlock Name = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        public readonly TextBlock Preview = new() { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis };
+        public readonly TextBlock Count = new() { FontSize = 11.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center };
+        public Border Badge = null!;
+        public int Unread;
+        public string Draft = "", Last = "";
+        public bool Greeted;  // the "new chat" line is there; kept through a dropped connection
+        public bool Sample;   // for screenshots: shown as connected
+        public bool Connected => Sample || Chat.Connected;
+    }
+
+    readonly List<View> views = new();
+    View? current;
+    readonly StackPanel list = new() { Margin = new Thickness(8, 4, 8, 4) };
+    readonly TextBlock noChats = new() { Text = "No chats yet", FontSize = 13, Margin = new Thickness(10, 4, 10, 0) };
+    readonly TextBlock chatName = new() { FontSize = 16, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    readonly Button again = new() { MinWidth = 108, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    readonly Button remove = IconButton("\uE711", "Remove this chat");
+    readonly SemaphoreSlim asking = new(1); // one "wants to connect" card at a time
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
     internal readonly TextBox input = new() { AcceptsReturn = true, AcceptsTab = true, TextWrapping = TextWrapping.Wrap, MinHeight = 38, MaxHeight = 140, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(4, 9, 4, 6), VerticalContentAlignment = VerticalAlignment.Top };
     readonly CheckBox autoCopy = new() { Content = "Auto-copy received text" };
@@ -35,9 +58,7 @@ public sealed class MainWindow : Window
     internal readonly Grid layers = new();
     readonly DockPanel page = new();
     readonly StackPanel empty = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(30), IsHitTestVisible = false };
-    Grid? dropHint, question;
-    bool busy; // connecting or connected: the button says Disconnect
-    string? chatWith; // kept through a dropped connection, so reconnecting doesn't start a new chat
+    Grid? dropHint;
 
     public static string DownloadFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "PC-Chat");
@@ -46,7 +67,7 @@ public sealed class MainWindow : Window
     {
         this.rig = rig;
         Title = $"PC-Chat {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)} — {Environment.MachineName}";
-        Width = 640; Height = 800; MinWidth = 480; MinHeight = 500;
+        Width = 860; Height = 800; MinWidth = 700; MinHeight = 500;
         SetResourceReference(FontFamilyProperty, "UiFont");
         FontSize = 15;
         UseLayoutRounding = true;
@@ -64,7 +85,9 @@ public sealed class MainWindow : Window
         Loaded += (_, _) => { Theme.FadeIn(page, 350); input.Focus(); };
 
         themeButton.Click += (_, _) => SwitchTheme();
-        connect.Click += (_, _) => ToggleConnection();
+        connect.Click += (_, _) => ConnectTyped();
+        again.Click += (_, _) => DisconnectOrReconnect();
+        remove.Click += (_, _) => RemoveCurrent();
         input.PreviewKeyDown += InputKey;
         DataObject.AddPastingHandler(input, (_, e) => { if (!e.DataObject.GetDataPresent(DataFormats.UnicodeText)) e.CancelCommand(); });
 
@@ -90,25 +113,25 @@ public sealed class MainWindow : Window
         };
 
         UpdateThemeIcon();
-        ShowStatus("Not connected", false);
+        ShowBar();
         if (offline) return;
 
         try
         {
             link = rig == null
-                ? new Link(Environment.MachineName, DownloadFolder, DefaultPort)
+                ? new Link(Environment.MachineName, DownloadFolder, Link.DefaultPort)
                 : new Link(rig.Name, rig.Folder, 0, System.Net.IPAddress.Loopback);
         }
         catch (Exception ex)
         {
-            status.Text = $"Can't listen on port {DefaultPort} (is PC-Chat already open?): {ex.Message}";
+            status.Text = $"Can't listen on port {Link.DefaultPort} (is PC-Chat already open?): {ex.Message}";
             connect.IsEnabled = false;
             return;
         }
         link.Ask = (name, from) => Dispatcher.InvokeAsync(() => Ask(name, from)).Task.Unwrap();
-        link.Status += (message, connected) => Dispatcher.InvokeAsync(() => ShowStatus(message, connected));
-        link.TextReceived += text => Dispatcher.InvokeAsync(() => Received(text));
-        link.FileAdded += item => Dispatcher.InvokeAsync(() => AddFile(item));
+        link.Status += (chat, message, connected) => Dispatcher.InvokeAsync(() => ShowStatus(chat, message, connected));
+        link.TextReceived += (chat, text) => Dispatcher.InvokeAsync(() => Received(chat, text));
+        link.FileAdded += (chat, item) => Dispatcher.InvokeAsync(() => AddFile(ViewOf(chat), item));
 
         if (rig == null)
             try { discovery = new Discovery(Environment.MachineName, link.Port); }
@@ -131,47 +154,71 @@ public sealed class MainWindow : Window
 
     void BuildPage()
     {
-        // Header: name and status, then where to connect.
+        // Side list: who this is, the chats, and the tools.
         var folder = IconButton("\uE8B7", "Open the received files folder");
         folder.Click += (_, _) => { Directory.CreateDirectory(DownloadFolder); Open(DownloadFolder); };
 
         var title = new TextBlock { Text = "PC-Chat", FontSize = 22, FontWeight = FontWeights.SemiBold };
-        var statusRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
-        DockPanel.SetDock(dot, Dock.Left);
-        statusRow.Children.Add(dot);
-        statusRow.Children.Add(Muted(status));
         var version = Muted(new TextBlock { Text = "v" + typeof(MainWindow).Assembly.GetName().Version?.ToString(3), FontSize = 12, Margin = new Thickness(7, 0, 0, 4), VerticalAlignment = VerticalAlignment.Bottom });
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
         titleRow.Children.Add(title);
         titleRow.Children.Add(version);
-        var names = new StackPanel();
+        own.Margin = new Thickness(0, 2, 0, 0);
+        own.FontSize = 12.5;
+        var names = new StackPanel { Margin = new Thickness(16, 12, 12, 10) };
         names.Children.Add(titleRow);
-        names.Children.Add(statusRow);
         names.Children.Add(Muted(own));
         ShowOwnAddress();
 
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 4, 8, 8) };
         tools.Children.Add(folder);
         tools.Children.Add(themeButton);
-        var first = new DockPanel();
-        DockPanel.SetDock(tools, Dock.Right);
-        first.Children.Add(tools);
-        first.Children.Add(names);
+        var update = IconButton("\uE895", "Check for updates");
+        update.Click += async (_, _) => await CheckForUpdate(update);
+        tools.Children.Add(update);
+        var chats = new StackPanel();
+        chats.Children.Add(Muted(noChats));
+        chats.Children.Add(list);
+        var side = new DockPanel();
+        DockPanel.SetDock(names, Dock.Top);
+        DockPanel.SetDock(tools, Dock.Bottom);
+        side.Children.Add(names);
+        side.Children.Add(tools);
+        side.Children.Add(new ScrollViewer { Content = chats, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
+        var sidebar = Card(side, default, new Thickness(0, 0, 1, 0), default);
+        sidebar.Width = 220;
 
+        // Header: where to connect, then the chat being shown.
         connect.SetResourceReference(StyleProperty, "Primary");
-        var second = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+        var first = new DockPanel();
         DockPanel.SetDock(connect, Dock.Right);
-        second.Children.Add(connect);
+        first.Children.Add(connect);
         var where = new Grid();
         where.Children.Add(address);
-        where.Children.Add(Placeholder(address, "Other PC: pick one or type its IP address", new Thickness(11, 0, 34, 0), () => address.Text.Length == 0,
+        where.Children.Add(Placeholder(address, "Connect to: pick one or type an IP address", new Thickness(11, 0, 34, 0), () => address.Text.Length == 0,
             changed => address.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => changed()))));
-        second.Children.Add(where);
+        first.Children.Add(where);
+
+        var statusRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
+        DockPanel.SetDock(dot, Dock.Left);
+        statusRow.Children.Add(dot);
+        statusRow.Children.Add(Muted(status));
+        var who = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        who.Children.Add(chatName);
+        who.Children.Add(statusRow);
+        var second = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+        remove.Margin = new Thickness(4, 0, 0, 0);
+        remove.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(remove, Dock.Right);
+        DockPanel.SetDock(again, Dock.Right);
+        second.Children.Add(remove);
+        second.Children.Add(again);
+        second.Children.Add(who);
 
         var headerStack = new StackPanel();
         headerStack.Children.Add(first);
         headerStack.Children.Add(second);
-        var header = Card(headerStack, new Thickness(16, 12, 14, 14), new Thickness(0, 0, 0, 1), default);
+        var header = Card(headerStack, new Thickness(16, 14, 14, 12), new Thickness(0, 0, 0, 1), default);
 
         // Composer.
         var attach = IconButton("\uE723", "Send files");
@@ -226,14 +273,15 @@ public sealed class MainWindow : Window
         // Middle: the messages, or a hint while there are none.
         empty.Children.Add(Muted(new TextBlock { Text = "\uE8BD", FontSize = 40, HorizontalAlignment = HorizontalAlignment.Center }, icon: true));
         empty.Children.Add(new TextBlock { Text = "Nothing here yet", FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 4), HorizontalAlignment = HorizontalAlignment.Center });
-        empty.Children.Add(Muted(new TextBlock { Text = "Connect to the other PC, then type, paste or drop files.", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center }));
-        scroll.Content = history;
+        empty.Children.Add(Muted(new TextBlock { Text = "Connect to another device, then type, paste or drop files.", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center }));
         var middle = new Grid();
         middle.Children.Add(empty);
         middle.Children.Add(scroll);
 
+        DockPanel.SetDock(sidebar, Dock.Left);
         DockPanel.SetDock(header, Dock.Top);
         DockPanel.SetDock(footer, Dock.Bottom);
+        page.Children.Add(sidebar);
         page.Children.Add(header);
         page.Children.Add(footer);
         page.Children.Add(middle);
@@ -284,7 +332,7 @@ public sealed class MainWindow : Window
         }
         var text = new StackPanel();
         text.Children.Add(Muted(new TextBlock { Text = "\uE898", FontSize = 30, HorizontalAlignment = HorizontalAlignment.Center }, icon: true));
-        text.Children.Add(new TextBlock { Text = link is { Connected: true } ? "Drop to send" : "Connect first to send files", FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 0) });
+        text.Children.Add(new TextBlock { Text = current is { Connected: true } ? $"Drop to send to {current.Chat.Name}" : "Connect first to send files", FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 0) });
         var card = Card(text, new Thickness(34, 24, 34, 24), new Thickness(2), new CornerRadius(16));
         card.SetResourceReference(Border.BorderBrushProperty, "Accent");
         card.HorizontalAlignment = HorizontalAlignment.Center;
@@ -297,35 +345,70 @@ public sealed class MainWindow : Window
     /// <summary>The "may this PC connect?" card. Declines by itself after a minute, like the other side gives up.</summary>
     internal async Task<bool> Ask(string name, string from)
     {
-        if (question != null) return false;
+        await asking.WaitAsync();
+        try { return await AskNow(name, from); }
+        finally { asking.Release(); }
+    }
+
+    async Task<bool> AskNow(string name, string from)
+    {
         if (rig == null) { Activate(); Flash(); Chime(); }
+        return await ShowCard($"{name} wants to connect", $"From {from}. It will be able to send you text and files.", "Accept", "Decline");
+    }
+
+    async Task CheckForUpdate(Button button)
+    {
+        button.IsEnabled = false;
+        var mine = Version.Parse(typeof(MainWindow).Assembly.GetName().Version!.ToString(3));
+        string title, body;
+        string? yes = null;
+        try
+        {
+            var latest = await Updates.Latest();
+            if (latest > mine)
+            {
+                title = $"Version {latest} is out";
+                body = $"You have {mine}. Download it, close PC-Chat, then replace your PC-Chat.exe with the new one.";
+                yes = "Download";
+            }
+            else (title, body) = ("You're up to date", $"This is version {mine}. The latest release is {latest}.");
+        }
+        catch (Exception ex) { (title, body) = ("Couldn't check for updates", ex.Message); }
+
+        await asking.WaitAsync();
+        try { if (await ShowCard(title, body, yes, yes == null ? "Close" : "Not now")) Open(Updates.Exe); }
+        finally { asking.Release(); button.IsEnabled = true; }
+    }
+
+    /// <summary>A card over the window with up to two answers. Goes away as "no" after a minute.</summary>
+    async Task<bool> ShowCard(string title, string message, string? accept, string decline)
+    {
         var answer = new TaskCompletionSource<bool>();
 
-        var yes = new Button { Content = "Accept", MinWidth = 96, Margin = new Thickness(8, 0, 0, 0) };
+        var yes = new Button { Content = accept, MinWidth = 96, Margin = new Thickness(8, 0, 0, 0) };
         yes.SetResourceReference(StyleProperty, "Primary");
-        var no = new Button { Content = "Decline", MinWidth = 96, IsCancel = true };
+        var no = new Button { Content = decline, MinWidth = 96, IsCancel = true };
         yes.Click += (_, _) => answer.TrySetResult(true);
         no.Click += (_, _) => answer.TrySetResult(false);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
         buttons.Children.Add(no);
-        buttons.Children.Add(yes);
+        if (accept != null) buttons.Children.Add(yes);
         var body = new StackPanel();
-        body.Children.Add(new TextBlock { Text = $"{name} wants to connect", FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        body.Children.Add(Muted(new TextBlock { Text = $"From {from}. It will be able to send you text and files.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }));
+        body.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(Muted(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }));
         body.Children.Add(buttons);
 
         var card = Card(body, new Thickness(22), new Thickness(1), new CornerRadius(14));
         card.MaxWidth = 360;
         card.Margin = new Thickness(24);
         card.VerticalAlignment = VerticalAlignment.Center;
-        var overlay = question = Overlay(card);
+        var overlay = Overlay(card);
         page.IsEnabled = false; // keys must not reach the page behind
         Theme.FadeIn(overlay, 180);
         Theme.Rise(card, 24);
         _ = Dispatcher.InvokeAsync(() => no.Focus(), DispatcherPriority.Input);
 
         var done = await Task.WhenAny(answer.Task, Task.Delay(TimeSpan.FromSeconds(60)));
-        question = null;
         page.IsEnabled = true;
         input.Focus();
         Theme.FadeOut(overlay, 150, () => layers.Children.Remove(overlay));
@@ -334,33 +417,167 @@ public sealed class MainWindow : Window
 
     // ── Connection ──
 
-    async void ToggleConnection()
+    async void ConnectTyped()
     {
         if (link == null) return;
-        if (busy) { link.Disconnect(); return; }
-        var (host, port) = address.SelectedItem is Peer p && address.Text == p.ToString() ? (p.Address, p.Port) : Parse(address.Text);
-        if (host.Length == 0) { status.Text = "Pick the other PC from the list, or type its IP address."; return; }
-        SetBusy(true);
-        await Task.Run(() => link.Connect(host, port)); // off the UI thread, reading and writing included
-        SetBusy(link.Connected || link.Active);
+        var picked = address.SelectedItem is Peer p && address.Text == p.ToString() ? p : null;
+        var (host, port) = picked != null ? (picked.Address, picked.Port) : Parse(address.Text);
+        if (host.Length == 0) { status.Text = "Pick a device from the list, or type its IP address."; return; }
+        await Start(link.Open(host, port, picked?.Name));
+    }
+
+    /// <summary>Shows the chat and connects it, unless it already is.</summary>
+    async Task Start(Chat chat)
+    {
+        var view = ViewOf(chat);
+        Select(view);
+        if (chat.Connected || chat.Active) return;
+        await Task.Run(() => link!.Connect(chat)); // off the UI thread, reading and writing included
+        Refresh(view);
+    }
+
+    async void DisconnectOrReconnect()
+    {
+        if (link == null || current == null) return;
+        var chat = current.Chat;
+        if (chat.Connected || chat.Active) link.Disconnect(chat);
+        else await Start(chat);
+    }
+
+    void RemoveCurrent()
+    {
+        if (current is not { } view) return;
+        link?.Remove(view.Chat);
+        var at = views.IndexOf(view);
+        views.Remove(view);
+        list.Children.Remove(view.Item);
+        noChats.Visibility = views.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        current = null;
+        input.Clear();
+        Select(views.Count == 0 ? null : views[Math.Min(at, views.Count - 1)]);
     }
 
     static (string, int) Parse(string text)
     {
         var parts = text.Trim().Split(':');
-        return (parts[0], parts.Length == 2 && int.TryParse(parts[1], out var port) ? port : DefaultPort);
+        return (parts[0], parts.Length == 2 && int.TryParse(parts[1], out var port) ? port : Link.DefaultPort);
     }
 
-    void ShowStatus(string message, bool connected)
+    void ShowStatus(Chat chat, string message, bool connected)
     {
-        SetBusy(connected || link?.Active == true);
-        dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, connected ? "Good" : busy ? "Wait" : "Line");
-        Theme.Pulse(dot, busy && !connected);
-        status.Text = message;
+        if (link?.Chats.Contains(chat) != true) return; // removed meanwhile
+        var view = ViewOf(chat);
+        if (connected && !view.Greeted)
+        {
+            view.Greeted = true;
+            AddDivider(view, chat.Name);
+        }
+        else if (message == "Not connected" || message.EndsWith("disconnected")) view.Greeted = false;
+        Refresh(view);
+        if (view == current) Theme.FadeIn(status, 250);
         ShowOwnAddress();
-        if (connected && link?.Peer is { } peer && peer != chatWith) AddDivider(chatWith = peer);
-        else if (message == "Not connected" || message.EndsWith("disconnected")) chatWith = null;
-        Theme.FadeIn(status, 250);
+    }
+
+    // ── Chats ──
+
+    /// <summary>The window's side of a chat, added to the list the first time. A new one is shown unless something is being typed.</summary>
+    View ViewOf(Chat chat)
+    {
+        if (views.Find(v => v.Chat == chat) is { } found) return found;
+        var view = new View(chat);
+        views.Add(view);
+
+        view.Count.SetResourceReference(TextBlock.ForegroundProperty, "OnAccent");
+        view.Badge = new Border { Child = view.Count, MinWidth = 18, Height = 18, CornerRadius = new CornerRadius(9), Padding = new Thickness(5, 1, 5, 0), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        view.Badge.SetResourceReference(Border.BackgroundProperty, "Accent");
+        view.Name.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+        var lines = new StackPanel();
+        lines.Children.Add(view.Name);
+        lines.Children.Add(Muted(view.Preview));
+        var row = new DockPanel();
+        DockPanel.SetDock(view.Dot, Dock.Left);
+        DockPanel.SetDock(view.Badge, Dock.Right);
+        row.Children.Add(view.Dot);
+        row.Children.Add(view.Badge);
+        row.Children.Add(lines);
+        view.Item.SetResourceReference(StyleProperty, "Chat");
+        view.Item.Content = row;
+        view.Item.Click += (_, _) => { Select(view); input.Focus(); };
+        list.Children.Add(view.Item);
+        noChats.Visibility = Visibility.Collapsed;
+
+        Refresh(view);
+        if (current == null || input.Text.Length == 0) Select(view);
+        return view;
+    }
+
+    void Select(View? view)
+    {
+        if (view != current)
+        {
+            if (current != null)
+            {
+                current.Draft = input.Text;
+                current.Item.SetResourceReference(BackgroundProperty, "Surface");
+            }
+            else if (view != null && view.Draft.Length == 0) view.Draft = input.Text;
+            current = view;
+            input.Text = view?.Draft ?? "";
+            input.CaretIndex = input.Text.Length;
+            scroll.Content = view?.History;
+            scroll.ScrollToEnd();
+        }
+        if (view != null)
+        {
+            view.Unread = 0;
+            view.Item.SetResourceReference(BackgroundProperty, "Mine");
+            Refresh(view);
+        }
+        ShowBar();
+    }
+
+    /// <summary>Brings the chat's row up to date, and the header when it is the one shown.</summary>
+    void Refresh(View view)
+    {
+        var chat = view.Chat;
+        view.Name.Text = chat.Name;
+        view.Preview.Text = view.Connected ? (view.Last.Length > 0 ? view.Last : "Connected") : chat.Active ? "Connecting…" : "Disconnected";
+        view.Count.Text = view.Unread > 99 ? "99+" : view.Unread.ToString();
+        view.Badge.Visibility = view.Unread > 0 ? Visibility.Visible : Visibility.Collapsed;
+        State(view.Dot, view);
+        System.Windows.Automation.AutomationProperties.SetName(view.Item, $"{chat.Name}, {view.Preview.Text}");
+        if (view == current) ShowBar();
+    }
+
+    static void State(System.Windows.Shapes.Ellipse light, View? view)
+    {
+        bool connected = view?.Connected == true, trying = !connected && view?.Chat.Active == true;
+        light.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, connected ? "Good" : trying ? "Wait" : "Line");
+        Theme.Pulse(light, trying);
+    }
+
+    void ShowBar()
+    {
+        var chat = current?.Chat;
+        chatName.Text = chat?.Name ?? "No chat open";
+        status.Text = chat?.Message ?? "Not connected";
+        if (current?.Sample == true) status.Text = "Connected to " + chat!.Name;
+        State(dot, current);
+        again.Visibility = remove.Visibility = current == null ? Visibility.Collapsed : Visibility.Visible;
+        bool on = current is { } v && (v.Connected || v.Chat.Active);
+        again.Content = on ? "Disconnect" : "Reconnect";
+        empty.Visibility = current == null || current.History.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>A made-up connected or disconnected chat, for screenshots.</summary>
+    internal void Sample(string name, bool connected, string last = "", int unread = 0)
+    {
+        var view = ViewOf(new Chat { Name = name });
+        view.Sample = connected;
+        view.Last = last;
+        Select(view);
+        view.Unread = unread;
+        Refresh(view);
     }
 
     void ShowOwnAddress()
@@ -369,18 +586,9 @@ public sealed class MainWindow : Window
         own.Text = mine.Length > 0 ? $"This PC: {mine}" : "This PC is not on a network";
     }
 
-    void SetBusy(bool value)
-    {
-        busy = value;
-        connect.Content = value ? "Disconnect" : "Connect";
-        if (value) connect.ClearValue(StyleProperty);
-        else connect.SetResourceReference(StyleProperty, "Primary");
-        address.IsEnabled = !value;
-    }
-
     void UpdatePeers()
     {
-        if (discovery == null || address.IsDropDownOpen || busy) return;
+        if (discovery == null || address.IsDropDownOpen) return;
         var found = discovery.Peers;
         if (found.SequenceEqual(address.Items.Cast<Peer>())) return;
         var text = address.Text;
@@ -428,20 +636,22 @@ public sealed class MainWindow : Window
     {
         var text = input.Text;
         if (text.Length == 0 || link == null) return;
-        if (!link.Connected) { status.Text = "Not connected: nothing was sent."; return; }
+        if (current is not { Connected: true } view) { status.Text = "Not connected: nothing was sent."; return; }
         input.Clear();
-        if (await link.SendText(text)) AddText("You", text, mine: true);
+        if (await link.SendText(view.Chat, text)) AddText(view, "You", text, mine: true);
         else
         {
-            input.Text = text;
+            // Back where it was typed, even if another chat is showing by now.
+            if (view == current) input.Text = text;
+            else view.Draft = text;
             status.Text = "Couldn't send the text (connection lost, or larger than 4 MB).";
         }
     }
 
     internal async void SendFiles(string[] paths)
     {
-        if (link is not { Connected: true }) { status.Text = "Not connected: connect first, then drop the files again."; return; }
-        try { await Task.Run(() => link.SendPaths(paths)); }
+        if (link == null || current is not { Connected: true } view) { status.Text = "Not connected: connect first, then drop the files again."; return; }
+        try { await Task.Run(() => link.SendPaths(view.Chat, paths)); }
         catch (Exception ex) { status.Text = "Couldn't send: " + ex.Message; }
     }
 
@@ -480,15 +690,17 @@ public sealed class MainWindow : Window
         System.Media.SystemSounds.Asterisk.Play();
     }
 
-    void Received(string text)
+    void Received(Chat chat, string text)
     {
         Chime();
-        AddText(link?.Peer is { Length: > 0 } p ? p : "Other PC", text, mine: false);
+        AddText(ViewOf(chat), chat.Name, text, mine: false);
         if (autoCopy.IsChecked == true) Copy(text);
         Flash();
     }
 
-    internal void AddDivider(string peer)
+    internal void AddDivider(string peer) => AddDivider(current!, peer);
+
+    void AddDivider(View view, string peer)
     {
         var row = new Grid { Margin = new Thickness(0, 4, 0, 14) };
         row.ColumnDefinitions.Add(new ColumnDefinition());
@@ -504,12 +716,15 @@ public sealed class MainWindow : Window
         var label = Muted(new TextBlock { Text = $"New chat with {peer} · {DateTime.Now:HH:mm}", FontSize = 12.5, Margin = new Thickness(10, 0, 10, 0) });
         Grid.SetColumn(label, 1);
         row.Children.Add(label);
-        history.Children.Add(row);
+        view.History.Children.Add(row);
+        if (view != current) return;
         empty.Visibility = Visibility.Collapsed;
         scroll.ScrollToEnd();
     }
 
-    internal void AddText(string who, string text, bool mine)
+    internal void AddText(string who, string text, bool mine) => AddText(current!, who, text, mine);
+
+    void AddText(View view, string who, string text, bool mine)
     {
         var body = new TextBox { Text = text, IsReadOnly = true, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(-2, 4, -2, 0), FontSize = 14.5 };
         body.SetResourceReference(FontFamilyProperty, "CodeFont");
@@ -525,10 +740,13 @@ public sealed class MainWindow : Window
         panel.Children.Add(Caption(who));
         panel.Children.Add(body);
         panel.Children.Add(copy);
-        Add(panel, mine);
+        var line = text.ReplaceLineEndings(" ").Trim();
+        Add(view, panel, mine, (mine ? "You: " : "") + (line.Length > 60 ? line[..60] : line));
     }
 
-    internal void AddFile(FileItem item)
+    internal void AddFile(FileItem item) => AddFile(current!, item);
+
+    void AddFile(View view, FileItem item)
     {
         var label = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
         var bar = new ProgressBar { Margin = new Thickness(0, 8, 0, 0), Maximum = 1 };
@@ -567,7 +785,7 @@ public sealed class MainWindow : Window
             Flash();
         }
         moving.Add((item, label, bar));
-        Add(panel, mine: !item.Incoming);
+        Add(view, panel, mine: !item.Incoming, (item.Incoming ? "" : "You: ") + item.Name);
         UpdateFiles();
     }
 
@@ -589,7 +807,7 @@ public sealed class MainWindow : Window
         }
     }
 
-    void Add(UIElement content, bool mine)
+    void Add(View view, UIElement content, bool mine, string last)
     {
         bool atEnd = scroll.VerticalOffset >= scroll.ScrollableHeight - 20;
         var bubble = Card(content, new Thickness(12, 8, 12, 9), new Thickness(1), mine ? new CornerRadius(12, 12, 3, 12) : new CornerRadius(12, 12, 12, 3));
@@ -597,7 +815,11 @@ public sealed class MainWindow : Window
         bubble.HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         bubble.MinWidth = 140;
         bubble.Margin = new Thickness(mine ? 56 : 0, 0, mine ? 0 : 56, 10);
-        history.Children.Add(bubble);
+        view.History.Children.Add(bubble);
+        view.Last = last;
+        if (view != current && !mine) view.Unread++;
+        Refresh(view);
+        if (view != current) return;
         empty.Visibility = Visibility.Collapsed;
         Theme.Rise(bubble);
         if (atEnd || mine) scroll.ScrollToEnd();

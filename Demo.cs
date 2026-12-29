@@ -13,7 +13,7 @@ namespace PCChat;
 /// Writes a JPEG per window per frame, a few full-quality screenshots, and demo.json for tools/render_demo.py.</summary>
 static class Demo
 {
-    const double Scale = 1.25;
+    const double Scale = 1.1;
 
     public static int Record(Application app, string dir)
     {
@@ -40,7 +40,7 @@ static class Demo
         {
             var w = new MainWindow(rig: new Rig(name, Path.Combine(work, name), ip))
             {
-                Width = 616, Height = 800, Left = -4000, Top = 0, ShowInTaskbar = false, ShowActivated = false,
+                Width = 836, Height = 800, Left = -4000, Top = 0, ShowInTaskbar = false, ShowActivated = false,
                 WindowStartupLocation = WindowStartupLocation.Manual,
             };
             w.Show();

@@ -27,6 +27,10 @@ public sealed class MainActivity : Activity
     Typeface ui = null!, strong = null!, code = null!;
 
     TextView status = null!, own = null!;
+    LinearLayout chips = null!;
+    HorizontalScrollView strip = null!;
+    Button again = null!, remove = null!;
+    Talk? shown; // whose messages are on screen
     View dot = null!;
     EditText address = null!, input = null!;
     Button connect = null!;
@@ -78,11 +82,10 @@ public sealed class MainActivity : Activity
         Hub.Quitting += Finish;
         Hub.Listen(true);
         Hub.Changed += Refresh;
-        Hub.Added += Show;
+        Hub.Added += Added;
         // Anything that arrived while the screen was away.
-        history.RemoveAllViews();
-        moving.Clear();
-        foreach (var entry in Hub.History) Show(entry);
+        if (Hub.Current != null) Hub.Current.Unread = 0;
+        Render();
         Refresh();
         ticking = true;
         Tick();
@@ -91,10 +94,11 @@ public sealed class MainActivity : Activity
     protected override void OnStop()
     {
         ticking = false;
+        if (shown != null) shown.Draft = input.Text ?? "";
         timer.RemoveCallbacksAndMessages(null);
         Hub.Changed -= Refresh;
         Hub.Quitting -= Finish;
-        Hub.Added -= Show;
+        Hub.Added -= Added;
         Hub.Visible = false;
         Hub.Listen(false);
         base.OnStop();
@@ -205,22 +209,37 @@ public sealed class MainActivity : Activity
         header.SetPadding(Dp(14), Dp(10), Dp(14), Dp(12));
         var title = Label("PC-Chat", 21, text, strong);
         var version = Label("v" + PackageManager!.GetPackageInfo(PackageName!, 0)!.VersionName, 12, muted);
-        header.AddView(Row((title, Size(Wrap, Wrap)), (version, After(Size(0, Wrap, 1), 7)), (Press("Downloads", false, OpenDownloads), Size(Wrap, Dp(40)))));
+        header.AddView(Row((title, Size(Wrap, Wrap)), (version, After(Size(0, Wrap, 1), 7)), (Press("Update", false, CheckForUpdate), Size(Wrap, Dp(40))), (Press("Downloads", false, OpenDownloads), After(Size(Wrap, Dp(40))))));
         dot = new View(this);
         status = Label("", 13, muted);
         var dotSize = Size(Dp(8), Dp(8));
         dotSize.TopMargin = Dp(5);
         var statusRow = Row((dot, dotSize), (status, After(Size(0, Wrap, 1), 7)));
         statusRow.SetPadding(0, Dp(4), 0, 0);
-        header.AddView(statusRow);
         own = Label("", 13, muted);
-        own.SetPadding(Dp(15), Dp(1), 0, Dp(10));
+        own.SetPadding(0, Dp(2), 0, Dp(10));
         header.AddView(own);
         address = Field("PC IP address", ui);
         address.InputType = InputTypes.ClassText | InputTypes.TextVariationUri;
         address.Text = Settings.Address;
-        connect = Press("Connect", true, Toggle);
+        connect = Press("Connect", true, ConnectTyped);
         header.AddView(Row((address, Size(0, Wrap, 1)), (Press("Find", false, Find), After(Size(Wrap, Dp(46)))), (connect, After(Size(Wrap, Dp(46))))));
+
+        chips = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        strip = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false };
+        strip.SetPadding(0, Dp(10), 0, 0);
+        strip.AddView(chips);
+        header.AddView(strip, Size(Fill, Wrap));
+
+        // The chat being shown.
+        statusRow.SetPadding(0, 0, 0, 0);
+        again = Press("Disconnect", false, DisconnectOrReconnect);
+        remove = Press("✕", false, () => { if (shown != null) Hub.Remove(shown); });
+        remove.ContentDescription = "Remove this chat";
+        var bar = Row((statusRow, Size(0, Wrap, 1)), (again, After(Size(Wrap, Dp(40)))), (remove, After(Size(Wrap, Dp(40)))));
+        bar.SetGravity(GravityFlags.CenterVertical);
+        bar.SetPadding(0, Dp(8), 0, 0);
+        header.AddView(bar);
         page.AddView(header, Size(Fill, Wrap));
 
         history = new LinearLayout(this) { Orientation = Orientation.Vertical };
@@ -239,6 +258,7 @@ public sealed class MainActivity : Activity
         footer.SetPadding(Dp(10), Dp(10), Dp(10), Dp(6));
         input = Field("Type or paste text…", code);
         input.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine | InputTypes.TextFlagCapSentences;
+        input.TextChanged += (_, _) => Hub.Typing = input.Text?.Length > 0;
         input.SetMaxLines(6);
         var attach = Size(Dp(48), Dp(46));
         var send = After(Size(Wrap, Dp(46)));
@@ -275,12 +295,51 @@ public sealed class MainActivity : Activity
 
     // ── Connection ──
 
+    void Added(Talk talk, Entry entry)
+    {
+        if (talk == shown) Show(entry);
+    }
+
+    void Render()
+    {
+        history.RemoveAllViews();
+        moving.Clear();
+        empty.Visibility = ViewStates.Visible;
+        foreach (var entry in shown?.History ?? []) Show(entry);
+    }
+
+    void Chips()
+    {
+        chips.RemoveAllViews();
+        foreach (var talk in Hub.Talks)
+        {
+            var mark = talk.Chat.Connected ? "● " : "○ ";
+            var count = talk.Unread > 0 ? $"  ({talk.Unread})" : "";
+            var chip = Press(mark + talk.Chat.Name + count, false, () => Hub.Select(talk));
+            chip.Background = Shape(talk == shown ? mine : surface, 18, line);
+            chips.AddView(chip, After(Size(Wrap, Dp(36)), chips.ChildCount == 0 ? 0 : 6));
+        }
+        strip.Visibility = Hub.Talks.Count > 0 ? ViewStates.Visible : ViewStates.Gone;
+    }
+
     void Refresh()
     {
-        connect.Text = Hub.Busy ? "Disconnect" : "Connect";
-        address.Enabled = !Hub.Busy;
-        bool connected = Hub.Link?.Connected == true;
-        dot.Background = Shape(connected ? good : Hub.Busy ? wait : line, 4);
+        if (shown != Hub.Current)
+        {
+            // A new screen keeps what is already in the box, e.g. text shared from another app.
+            bool keep = shown == null && input.Text?.Length > 0;
+            if (shown != null) shown.Draft = input.Text ?? "";
+            shown = Hub.Current;
+            if (!keep) input.Text = shown?.Draft ?? "";
+            input.SetSelection(input.Text?.Length ?? 0);
+            Render();
+        }
+        Chips();
+        var chat = shown?.Chat;
+        bool connected = chat?.Connected == true, on = connected || chat?.Active == true;
+        dot.Background = Shape(connected ? good : on ? wait : line, 4);
+        again.Text = on ? "Disconnect" : "Reconnect";
+        again.Visibility = remove.Visibility = shown == null ? ViewStates.Gone : ViewStates.Visible;
         ShowOwnAddress();
         var message = Hub.Message;
         if (Hub.Waiting.Count > 0) message += $" · {Hub.Waiting.Count} file(s) will send once connected";
@@ -305,19 +364,24 @@ public sealed class MainActivity : Activity
 
     void ShowOwnAddress() => own.Text = Hub.OwnAddress;
 
-    void Toggle()
+    void ConnectTyped()
     {
         input.RequestFocus();
-        if (Hub.Busy) { Hub.Disconnect(); return; }
         var parts = (address.Text ?? "").Trim().Split(':');
         if (parts[0].Length == 0) { Find(); return; }
         Settings.Address = address.Text!.Trim();
         Hub.Connect(parts[0], parts.Length == 2 && int.TryParse(parts[1], out var port) ? port : Hub.Port);
     }
 
+    void DisconnectOrReconnect()
+    {
+        if (shown == null) return;
+        if (shown.Chat.Connected || shown.Chat.Active) Hub.Disconnect(shown);
+        else Hub.Reconnect(shown);
+    }
+
     async void Find()
     {
-        if (Hub.Busy) return;
         var found = Hub.Discovery?.Peers ?? [];
         if (found.Count == 0)
         {
@@ -336,7 +400,7 @@ public sealed class MainActivity : Activity
             }
             if (IsDestroyed) return;
             searching.Dismiss();
-            if (stopped || Hub.Busy) return;
+            if (stopped) return;
             if (found.Count == 0) { Say("No PC found. Open PC-Chat 1.4 or later on it, or type its IP address."); return; }
         }
         new AlertDialog.Builder(this)
@@ -345,12 +409,49 @@ public sealed class MainActivity : Activity
             {
                 var p = found[e.Which];
                 address.Text = p.Port == Hub.Port ? p.Address : $"{p.Address}:{p.Port}";
-                Toggle();
+                Settings.Address = address.Text;
+                Hub.Connect(p.Address, p.Port, p.Name);
             })!
             .Show();
     }
 
     void Say(string message) => Toast.MakeText(this, message, ToastLength.Long)!.Show();
+
+    bool checking;
+
+    async void CheckForUpdate()
+    {
+        if (checking) return;
+        checking = true;
+        Say("Checking for updates…");
+        var mine = Version.Parse(PackageManager!.GetPackageInfo(PackageName!, 0)!.VersionName!);
+        var dialog = new AlertDialog.Builder(this);
+        try
+        {
+            var latest = await Updates.Latest();
+            if (latest > mine)
+                dialog.SetTitle($"Version {latest} is out")!
+                    .SetMessage($"You have {mine}. Download the APK, then open it to install.")!
+                    .SetPositiveButton("Download", (_, _) => Browse(Updates.Apk))!
+                    .SetNegativeButton("Not now", (_, _) => { });
+            else
+                dialog.SetTitle("You're up to date")!
+                    .SetMessage($"This is version {mine}. The latest release is {latest}.")!
+                    .SetPositiveButton("Close", (_, _) => { });
+        }
+        catch (Exception ex)
+        {
+            dialog.SetTitle("Couldn't check for updates")!.SetMessage(ex.Message)!.SetPositiveButton("Close", (_, _) => { });
+        }
+        checking = false;
+        if (!IsFinishing && !IsDestroyed) dialog.Show();
+    }
+
+    void Browse(string url)
+    {
+        try { StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(url))); }
+        catch (ActivityNotFoundException) { Say("No browser found."); }
+    }
 
     // ── Sending ──
 
@@ -359,10 +460,12 @@ public sealed class MainActivity : Activity
         input.RequestFocus();
         var value = input.Text ?? "";
         if (value.Length == 0) return;
-        if (Hub.Link?.Connected != true) { Say("Not connected: nothing was sent."); return; }
+        if (shown is not { Chat.Connected: true } talk) { Say("Not connected: nothing was sent."); return; }
         input.Text = "";
-        if (await Hub.SendText(value)) return;
-        input.Text = value;
+        if (await Hub.SendText(talk, value)) return;
+        // Back where it was typed, even if another chat is showing by now.
+        if (talk == shown) input.Text = value;
+        else talk.Draft = value;
         Say("Couldn't send the text.");
     }
 
@@ -410,7 +513,17 @@ public sealed class MainActivity : Activity
         foreach (var uri in uris)
             try { items.Add(Item(uri)); }
             catch (Exception ex) { Say("Couldn't read a file: " + ex.Message); }
-        Hub.Send(items);
+        // With several connected, say which one, so a file can't go to the wrong device.
+        var open = Hub.Talks.Where(t => t.Chat.Connected).ToList();
+        if (open.Count < 2) { Hub.Send(open.FirstOrDefault(), items); return; }
+        new AlertDialog.Builder(this)
+            .SetTitle("Send to")!
+            .SetItems(open.Select(t => t.Chat.Name).ToArray(), (_, e) =>
+            {
+                Hub.Select(open[e.Which]);
+                Hub.Send(open[e.Which], items);
+            })!
+            .Show();
     }
 
     FileItem Item(global::Android.Net.Uri uri)

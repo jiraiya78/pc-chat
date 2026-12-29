@@ -7,25 +7,42 @@ namespace PCChat.Droid;
 sealed record Entry(string Who, bool Mine, string? Text, FileItem? File, DateTime At);
 sealed record Question(string Name, string From, TaskCompletionSource<bool> Answer);
 
-/// <summary>What outlives the screen: the connection, the history and anything waiting. Used from the main thread.</summary>
+/// <summary>A chat as the app keeps it: its messages and what was being typed.</summary>
+sealed class Talk(Chat chat, int id)
+{
+    public readonly Chat Chat = chat;
+    public readonly int Id = id; // its notification
+    public readonly List<Entry> History = new();
+    public string Draft = "";
+    public int Unread;
+    public bool Greeted; // the "new chat" line is there; kept through a dropped connection
+}
+
+/// <summary>What outlives the screen: the connections, their history and anything waiting. Used from the main thread.</summary>
 static class Hub
 {
-    public const int Port = 53400;
+    public const int Port = PCChat.Link.DefaultPort;
 
     static readonly Handler main = new(Looper.MainLooper!);
     static Context App => global::Android.App.Application.Context;
 
     public static Link? Link { get; private set; }
     public static Discovery? Discovery { get; private set; }
-    public static readonly List<Entry> History = new();
+    public static readonly List<Talk> Talks = new();
+    public static Talk? Current { get; private set; }
+    public static bool Typing; // don't switch chats under the user's fingers
+    static readonly HashSet<Chat> removed = new();
+    static int nextId = 10;
     public static readonly List<FileItem> Waiting = new(); // shared before there was a connection
-    public static string Message = "Not connected";
-    public static bool Busy;
+    static string failed = "Not connected";
+    public static string Message => Current?.Chat.Message ?? failed;
+    public static bool Busy => Talks.Any(t => t.Chat.Connected || t.Chat.Active);
+    public static int ConnectedCount => Talks.Count(t => t.Chat.Connected);
     public static Question? Pending;
     public static bool Visible;
 
     public static event Action? Changed;
-    public static event Action<Entry>? Added;
+    public static event Action<Talk, Entry>? Added;
     public static event Action? Quitting;
 
     public static string OwnAddress
@@ -44,8 +61,10 @@ static class Hub
         Link = null;
         Discovery?.Dispose();
         Discovery = null;
-        Message = "Not connected";
-        Busy = false;
+        failed = "Not connected";
+        Talks.Clear();
+        Current = null;
+        removed.Clear();
         Waiting.Clear();
         Task.Run(() => link?.Dispose()).Wait(1500);
         Quitting?.Invoke();
@@ -55,21 +74,21 @@ static class Hub
         global::Android.OS.Environment.GetExternalStoragePublicDirectory(global::Android.OS.Environment.DirectoryDownloads)!.AbsolutePath, "PC-Chat");
 
     static WifiManager.MulticastLock? multicast;
-    static string? chatWith; // kept through a dropped connection, so reconnecting doesn't start a new chat
-
     public static void Start()
     {
         if (Link != null) return;
         try { Link = new Link(DeviceName(), DownloadFolder, Port); }
-        catch (Exception ex) { Message = $"Can't listen on port {Port}: {ex.Message}"; return; }
+        catch (Exception ex) { failed = $"Can't listen on port {Port}: {ex.Message}"; return; }
         Link.Ask = Ask;
-        Link.Status += (message, connected) => main.Post(() => OnStatus(message, connected));
-        Link.TextReceived += text => main.Post(() => Received(text));
-        Link.FileAdded += item => main.Post(() =>
+        Link.Status += (chat, message, connected) => main.Post(() => OnStatus(chat, message, connected));
+        Link.TextReceived += (chat, text) => main.Post(() => Received(chat, text));
+        Link.FileAdded += (chat, item) => main.Post(() =>
         {
-            Add(new Entry(item.Incoming ? Link.Peer : "You", !item.Incoming, null, item, DateTime.Now));
-            if (item.Incoming) Chime();
-            if (item.Incoming && !Visible) Notices.Message(App, Link.Peer, "Sending you " + item.Name);
+            if (TalkOf(chat) is not { } talk) return;
+            Add(talk, new Entry(item.Incoming ? chat.Name : "You", !item.Incoming, null, item, DateTime.Now));
+            if (!item.Incoming) return;
+            Chime();
+            if (!Visible) Notices.Message(App, talk.Id, chat.Name, "Sending you " + item.Name);
         });
         try { Discovery = new Discovery(DeviceName(), Link.Port); }
         catch { } // the address can still be typed
@@ -93,35 +112,66 @@ static class Hub
     static async Task<bool> Ask(string name, string from)
     {
         var q = new Question(name, from, new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
-        var taken = new TaskCompletionSource<bool>();
+        await asking.WaitAsync(); // one question at a time
+        try { return await Put(q); }
+        finally { asking.Release(); }
+    }
+
+    static readonly SemaphoreSlim asking = new(1);
+
+    static async Task<bool> Put(Question q)
+    {
+        var shown = new TaskCompletionSource();
         main.Post(() =>
         {
-            if (Pending != null) { taken.SetResult(false); return; }
             Pending = q;
-            taken.SetResult(true);
             if (Visible) Chime();
-            else Notices.Ask(App, name, from);
+            else Notices.Ask(App, q.Name, q.From);
             Changed?.Invoke();
+            shown.SetResult();
         });
-        if (!await taken.Task) return false;
+        await shown.Task;
         var done = await Task.WhenAny(q.Answer.Task, Task.Delay(TimeSpan.FromSeconds(60)));
-        main.Post(() => { Pending = null; Notices.ClearAsk(App); Changed?.Invoke(); });
+        var cleared = new TaskCompletionSource();
+        main.Post(() => { Pending = null; Notices.ClearAsk(App); Changed?.Invoke(); cleared.SetResult(); });
+        await cleared.Task; // the screen closes this card before the next one opens
         return done == q.Answer.Task && q.Answer.Task.Result;
     }
 
-    static void OnStatus(string message, bool connected)
+    /// <summary>The app's side of a chat, made the first time; null once it has been removed.</summary>
+    static Talk? TalkOf(Chat chat)
     {
-        Message = message;
-        Busy = connected || Link?.Active == true;
+        if (removed.Contains(chat) || Link == null) return null;
+        if (Talks.Find(t => t.Chat == chat) is { } found) return found;
+        var talk = new Talk(chat, nextId++);
+        Talks.Add(talk);
+        if (Current == null || !Typing) Current = talk;
+        return talk;
+    }
+
+    public static void Select(Talk? talk)
+    {
+        Current = talk;
+        if (talk != null) talk.Unread = 0;
+        Changed?.Invoke();
+    }
+
+    static void OnStatus(Chat chat, string message, bool connected)
+    {
+        if (TalkOf(chat) is not { } talk) return;
         // An entry with neither text nor file is the line between two chats.
-        if (connected && Link?.Peer is { } peer && peer != chatWith) Add(new Entry(chatWith = peer, false, null, null, DateTime.Now));
-        else if (message == "Not connected" || message.EndsWith("disconnected")) chatWith = null;
+        if (connected && !talk.Greeted)
+        {
+            talk.Greeted = true;
+            Add(talk, new Entry(chat.Name, false, null, null, DateTime.Now));
+        }
+        else if (message == "Not connected" || message.EndsWith("disconnected")) talk.Greeted = false;
         if (HubService.Running) HubService.Run(App); // brings the notification up to date
         if (connected && Waiting.Count > 0)
         {
             var items = Waiting.ToList();
             Waiting.Clear();
-            Send(items);
+            Send(talk, items);
         }
         Changed?.Invoke();
     }
@@ -137,59 +187,90 @@ static class Hub
         global::Android.Media.RingtoneManager.GetRingtone(App, tone)?.Play();
     }
 
-    static void Received(string text)
+    static void Received(Chat chat, string text)
     {
+        if (TalkOf(chat) is not { } talk) return;
         Chime();
-        var who = Link?.Peer is { Length: > 0 } p ? p : "PC";
-        Add(new Entry(who, false, text, null, DateTime.Now));
+        Add(talk, new Entry(chat.Name, false, text, null, DateTime.Now));
         if (Settings.AutoCopy) Copy(text);
-        if (!Visible) Notices.Message(App, who, text.Length > 200 ? text[..200] : text);
+        if (!Visible) Notices.Message(App, talk.Id, chat.Name, text.Length > 200 ? text[..200] : text);
     }
 
-    static void Add(Entry entry)
+    static void Add(Talk talk, Entry entry)
     {
-        History.Add(entry);
-        Added?.Invoke(entry);
+        talk.History.Add(entry);
+        if (talk != Current && !entry.Mine && (entry.Text != null || entry.File != null)) talk.Unread++;
+        Added?.Invoke(talk, entry);
+        if (talk != Current) Changed?.Invoke();
     }
 
     public static void Copy(string text) =>
         ((ClipboardManager)App.GetSystemService(Context.ClipboardService)!).PrimaryClip = ClipData.NewPlainText("PC-Chat", text);
 
-    public static void Connect(string host, int port)
+    public static void Connect(string host, int port, string? name = null)
     {
         if (Link is not { } link) return;
-        Busy = true;
-        Changed?.Invoke();
-        Task.Run(async () =>
-        {
-            await link.Connect(host, port);
-            main.Post(() => { Busy = link.Connected || link.Active; if (HubService.Running) HubService.Run(App); Changed?.Invoke(); });
-        });
+        var chat = link.Open(host, port, name);
+        removed.Remove(chat);
+        if (TalkOf(chat) is { } talk) { Select(talk); Run(link, chat); }
     }
 
-    public static void Disconnect()
+    public static void Reconnect(Talk talk)
+    {
+        if (Link is { } link) Run(link, talk.Chat);
+    }
+
+    static void Run(Link link, Chat chat) => Task.Run(async () =>
+    {
+        await link.Connect(chat); // returns at once if it is already connected
+        main.Post(() => { if (HubService.Running) HubService.Run(App); Changed?.Invoke(); });
+    });
+
+    public static void Disconnect(Talk talk)
     {
         var link = Link;
-        Task.Run(() => link?.Disconnect()); // sends a goodbye: not on the main thread
+        Task.Run(() => link?.Disconnect(talk.Chat)); // sends a goodbye: not on the main thread
     }
 
-    public static async Task<bool> SendText(string text)
+    public static void DisconnectAll()
     {
-        if (Link is not { Connected: true } link || !await Task.Run(() => link.SendText(text))) return false;
-        Add(new Entry("You", true, text, null, DateTime.Now));
+        foreach (var talk in Talks) Disconnect(talk);
+    }
+
+    public static void Remove(Talk talk)
+    {
+        var link = Link;
+        removed.Add(talk.Chat);
+        var at = Talks.IndexOf(talk);
+        Talks.Remove(talk);
+        Notices.Clear(App, talk.Id);
+        if (Current == talk) Current = Talks.Count == 0 ? null : Talks[Math.Min(at, Talks.Count - 1)];
+        if (Current != null) Current.Unread = 0;
+        Task.Run(() =>
+        {
+            link?.Remove(talk.Chat);
+            main.Post(() => { if (HubService.Running) HubService.Run(App); Changed?.Invoke(); });
+        });
+        Changed?.Invoke();
+    }
+
+    public static async Task<bool> SendText(Talk talk, string text)
+    {
+        if (Link is not { } link || !talk.Chat.Connected || !await Task.Run(() => link.SendText(talk.Chat, text))) return false;
+        Add(talk, new Entry("You", true, text, null, DateTime.Now));
         return true;
     }
 
-    public static void Send(List<FileItem> items)
+    public static void Send(Talk? talk, List<FileItem> items)
     {
         if (items.Count == 0) return;
-        if (Link is not { Connected: true } link)
+        if (Link is not { } link || talk is not { Chat.Connected: true })
         {
             Waiting.AddRange(items);
             Changed?.Invoke();
             return;
         }
-        Task.Run(() => link.SendItems(items));
+        Task.Run(() => link.SendItems(talk.Chat, items));
     }
 }
 

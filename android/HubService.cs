@@ -29,15 +29,16 @@ public sealed class HubService : Service
     {
         var action = intent?.Action;
         if (action == Accept || action == Decline) Hub.Pending?.Answer.TrySetResult(action == Accept);
-        if (action == Disconnect) Hub.Disconnect();
+        if (action == Disconnect) Hub.DisconnectAll();
 
         var next = Hub.Busy ? Disconnect : Quit;
         var button = PendingIntent.GetService(this, 1, new Intent(this, typeof(HubService)).SetAction(next), PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent)!;
-        var text = Hub.Busy || Hub.Message != "Not connected" ? Hub.Message : "Waiting for a PC";
-        StartForeground(1, Notices.Link(this, $"{text} · {Hub.OwnAddress}", Hub.Busy ? "Disconnect" : "Quit", button), ForegroundService.TypeConnectedDevice);
+        var connected = Hub.ConnectedCount;
+        var text = connected > 1 ? $"{connected} chats connected" : Hub.Busy || Hub.Message != "Not connected" ? Hub.Message : "Waiting for a PC";
+        StartForeground(1, Notices.Link(this, $"{text} · {Hub.OwnAddress}", Hub.Busy ? (connected > 1 ? "Disconnect all" : "Disconnect") : "Quit", button), ForegroundService.TypeConnectedDevice);
 
         // Awake only for a connection, or one that dropped and may come back: waiting costs no battery.
-        Hold(Hub.Busy || Hub.Message.StartsWith("Lost connection"));
+        Hold(Hub.Busy || Hub.Talks.Any(t => t.Chat.Message.StartsWith("Lost connection")));
 
         if (action == Quit)
         {
@@ -125,8 +126,10 @@ static class Notices
             .Build()!;
     }
 
-    public static void Message(Context c, string title, string text) =>
-        Manager(c).Notify(2, new Notification.Builder(c, Messages)
+    public static void Clear(Context c, int id) => Manager(c).Cancel(id);
+
+    public static void Message(Context c, int id, string title, string text) =>
+        Manager(c).Notify(id, new Notification.Builder(c, Messages)
             .SetSmallIcon(global::Android.Resource.Drawable.StatNotifyChat)!
             .SetContentTitle(title)!
             .SetContentText(text)!

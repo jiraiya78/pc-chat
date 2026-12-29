@@ -29,6 +29,9 @@ public static class Program
         Theme.Load(app, dark: options.Contains("dark"));
         var w = new MainWindow(offline: true) { ShowInTaskbar = false, Left = -3000, WindowStartupLocation = WindowStartupLocation.Manual };
         w.Show();
+        w.Sample("Laptop", false);
+        w.Sample("Pixel phone", true, "Photo is on the way", unread: 2);
+        w.Sample("OTHER-PC", true);
         w.AddDivider("OTHER-PC");
         w.AddText("OTHER-PC", "https://example.com/a-link-from-the-other-computer", mine: false);
         w.AddText("You", "Got it, thanks.\nSending the file now.", mine: true);
@@ -68,23 +71,26 @@ public static class Program
             var atA = new List<string>();
             var atB = new List<string>();
             var items = new List<FileItem>();
-            a.TextReceived += atA.Add;
-            b.TextReceived += atB.Add;
-            a.FileAdded += i => { lock (items) items.Add(i); };
-            b.FileAdded += i => { lock (items) items.Add(i); };
+            a.TextReceived += (_, t) => atA.Add(t);
+            b.TextReceived += (_, t) => atB.Add(t);
+            a.FileAdded += (_, i) => { lock (items) items.Add(i); };
+            b.FileAdded += (_, i) => { lock (items) items.Add(i); };
 
+            var ab = a.Open("127.0.0.1", b.Port);
             b.Ask = (_, _) => Task.FromResult(false);
-            await a.Connect("127.0.0.1", b.Port).WaitAsync(TimeSpan.FromSeconds(10));
-            Check("declined connection stays closed", !a.Connected && !b.Connected);
+            await a.Connect(ab).WaitAsync(TimeSpan.FromSeconds(10));
+            Check("declined connection stays closed", !ab.Connected && b.Chats.Count == 0);
 
             int asked = 0;
             b.Ask = (_, _) => { asked++; return Task.FromResult(true); };
-            _ = a.Connect("127.0.0.1", b.Port);
-            Check("connects", await Wait(() => a.Connected && b.Connected));
+            _ = a.Connect(ab);
+            Check("connects", await Wait(() => ab.Connected && b.Chats is [{ Connected: true }]));
+            var ba = b.Chats[0];
+            Check("chat is named after the other side", ab.Name == "B" && ba.Name == "A");
 
             var big = "héllo 👋\r\n" + new string('x', 200_000);
-            await a.SendText(big);
-            await b.SendText("reply");
+            await a.SendText(ab, big);
+            await b.SendText(ba, "reply");
             Check("text A→B", await Wait(() => atB.Count == 1 && atB[0] == big));
             Check("text B→A", await Wait(() => atA.Count == 1 && atA[0] == "reply"));
 
@@ -95,31 +101,60 @@ public static class Program
             File.WriteAllText(Path.Combine(folder, "sub", "note.txt"), "note");
             File.WriteAllBytes(Path.Combine(folder, "empty"), []);
 
-            var send = a.SendPaths([file, folder]);
-            await b.SendText("during transfer");
+            var send = a.SendPaths(ab, [file, folder]);
+            await b.SendText(ba, "during transfer");
             await send.WaitAsync(TimeSpan.FromSeconds(30));
             var got = Path.Combine(dir, "b-got");
             Check("large file A→B", await Wait(() => File.Exists(Path.Combine(got, "blob.bin"))) && File.ReadAllBytes(Path.Combine(got, "blob.bin")).SequenceEqual(blob));
             Check("folder A→B", await Wait(() => File.Exists(Path.Combine(got, "folder", "sub", "note.txt")) && File.Exists(Path.Combine(got, "folder", "empty"))));
-            await b.SendPaths([file]).WaitAsync(TimeSpan.FromSeconds(30));
-            await a.SendPaths([file]).WaitAsync(TimeSpan.FromSeconds(30));
+            await b.SendPaths(ba, [file]).WaitAsync(TimeSpan.FromSeconds(30));
+            await a.SendPaths(ab, [file]).WaitAsync(TimeSpan.FromSeconds(30));
             Check("file B→A", await Wait(() => File.Exists(Path.Combine(dir, "a-got", "blob.bin"))));
             Check("same name is not overwritten", await Wait(() => File.Exists(Path.Combine(got, "blob (2).bin"))));
             Check("no failed or partial files", await Wait(() => items.All(i => i.Finished && i.Error == null)) && !Directory.EnumerateFiles(dir, "*.part", SearchOption.AllDirectories).Any());
             Check("unsafe names are cleaned", Link.SafeName(@"..\..\C:\CON\x?.txt") == "C_/_CON/x_.txt");
 
+            // A second chat at the same time.
+            var c = new Link("C", Path.Combine(dir, "c-got"), 0, IPAddress.Loopback);
+            var atC = new List<string>();
+            var fromAt = new List<string>();
+            c.TextReceived += (_, t) => atC.Add(t);
+            b.TextReceived += (chat, t) => { if (t.StartsWith("from ")) fromAt.Add(chat.Name + ": " + t); };
+            var cb = c.Open("127.0.0.1", b.Port);
+            _ = c.Connect(cb);
+            Check("second device connects", await Wait(() => cb.Connected && b.Chats.Count(x => x.Connected) == 2));
+            var bc = b.Chats.First(x => x.Name == "C");
+            await a.SendText(ab, "from a");
+            await c.SendText(cb, "from c");
+            Check("each text arrives in its own chat", await Wait(() => fromAt.Count == 2) && fromAt.Contains("A: from a") && fromAt.Contains("C: from c"));
+            await b.SendText(bc, "only for c");
+            Check("text goes to the chosen chat only", await Wait(() => atC.SequenceEqual(["only for c"])) && !atA.Contains("only for c"));
+            var same = RandomNumberGenerator.GetBytes(3_000_000);
+            var twin = Path.Combine(dir, "src", "twin.bin");
+            File.WriteAllBytes(twin, same);
+            await Task.WhenAll(a.SendPaths(ab, [twin]), c.SendPaths(cb, [twin])).WaitAsync(TimeSpan.FromSeconds(30));
+            Check("same name from two chats at once", await Wait(() => File.Exists(Path.Combine(got, "twin.bin")) && File.Exists(Path.Combine(got, "twin (2).bin")))
+                && File.ReadAllBytes(Path.Combine(got, "twin (2).bin")).SequenceEqual(same));
+
             await Task.Delay(25_000);
-            Check("still connected after 25 s idle", a.Connected && b.Connected);
+            Check("still connected after 25 s idle", ab.Connected && ba.Connected && cb.Connected);
 
-            a.DropForTest();
-            Check("notices a dropped connection", await Wait(() => !a.Connected));
-            Check("reconnects by itself", await Wait(() => a.Connected && b.Connected));
+            a.DropForTest(ab);
+            Check("notices a dropped connection", await Wait(() => !ab.Connected));
+            Check("reconnects by itself", await Wait(() => ab.Connected && ba.Connected));
+            Check("reconnect keeps the same chat", b.Chats.Count == 2);
 
-            a.Disconnect();
-            Check("disconnect closes both sides", await Wait(() => !a.Connected && !b.Connected));
-            Check("asked once", asked == 1);
+            a.Disconnect(ab);
+            Check("disconnect closes both sides", await Wait(() => !ab.Connected && !ba.Connected));
+            Check("the other chat stays connected", cb.Connected && bc.Connected);
+            Check("asked once per device", asked == 2);
+            _ = a.Connect(ab);
+            Check("connecting again reuses the chat", await Wait(() => ab.Connected) && b.Chats.Count == 2 && ba.Connected);
+            b.Remove(bc);
+            Check("removing a chat disconnects it", await Wait(() => !cb.Connected) && b.Chats.Count == 1);
             a.Dispose();
             b.Dispose();
+            c.Dispose();
         }
         catch (Exception ex) { Check(ex.ToString(), false); }
         finally { try { Directory.Delete(dir, true); } catch { } }

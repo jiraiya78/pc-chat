@@ -1,10 +1,10 @@
 # PC-Chat
 
-Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.4.2**.
+Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.5.0**.
 
 ## Commands
 - Build: `dotnet build -c Release`
-- Test (two links on loopback, about 30 s): `bin\Release\net11.0-windows\PC-Chat.exe --selftest <report.txt>` (exit code = failures)
+- Test (three links on loopback, about 30 s): `bin\Release\net11.0-windows\PC-Chat.exe --selftest <report.txt>` (exit code = failures)
 - Android APK: `dotnet build android/PCChat.Android.csproj -c Release` writes `android/bin/Release/net11.0-android/io.github.jiraiya78.pcchat-Signed.apk` (debug key). Install: `adb install -r <apk>`. On each release raise ApplicationVersion and ApplicationDisplayVersion too.
 - Website: `docs/index.html`, served by GitHub Pages from main `/docs` at https://jiraiya78.github.io/pc-chat/. Its buttons fetch `PC-Chat.exe` and `PC-Chat.apk` from the latest release, so every release needs both under those names. Update the version there and in `docs/llms.txt`, and the date in `docs/sitemap.xml`.
 - Release APK: add `-p:AndroidKeyStore=true -p:AndroidSigningKeyStore=<key> -p:AndroidSigningKeyAlias=pcchat -p:AndroidSigningStorePass=file:<pass> -p:AndroidSigningKeyPass=file:<pass>` to `dotnet publish android/PCChat.Android.csproj -c Release`. Key and password are in `%USERPROFILE%\.pc-chat-signing` (never commit; losing them means users must reinstall).
@@ -23,13 +23,14 @@ Program.cs      entry point, --selftest, --shot
 MainWindow.cs   layout and behaviour (code only)
 Theme.xaml      control styles (buttons, boxes, switch, scroll bars, menus)
 Theme.cs        light (desert brown) and dark colours, title bar, animations
-Link.cs         connection: TLS, framing, text, files, reconnect
+Link.cs         connections: one Chat per device; TLS, framing, text, files, reconnect
 Fonts/          Inter (interface) and JetBrains Mono (messages, typing), OFL, copied from PDFCraft-MAA
 Discovery.cs    finds other PC-Chat windows by UDP broadcast
+Updates.cs      asks GitHub for the latest release (update button, both apps)
 Demo.cs         scripted two-window recording for the README
 LICENSE         GPL-3.0
 app.ico         app icon (chat bubble)
-android/        phone app: MainActivity.cs (screen), Hub.cs (connection state), HubService.cs (background, notifications); builds Link.cs and Discovery.cs from the root
+android/        phone app: MainActivity.cs (screen), Hub.cs (connection state), HubService.cs (background, notifications); builds Link.cs, Discovery.cs and Updates.cs from the root
 tools/          make_icon.py, render_demo.py
 docs/           README screenshots, demo.gif, demo.mp4, icon.png
 publish/        PC-Chat.exe, the single file to copy to each PC (not in git)
@@ -43,7 +44,9 @@ README.md       what the app is and how to build it
 - Incoming connections need a Yes on the receiving PC. The certificate is made fresh each run and not verified on first connect (so no protection against an active attacker on the LAN); it is pinned for reconnects.
 - Theme follows Windows until the user toggles it; the choice is in `%APPDATA%\PC-Chat\theme.txt`. Animations are off when Windows has them off.
 - Folders open through the shell, so the default file manager (e.g. MinExplorer) gets them. "Show in folder" selects the file only when that is File Explorer.
-- One connection at a time. Received files go to `Downloads\PC-Chat`, never overwriting.
+- Several chats at once, one per device (no group chat). The protocol is unchanged, so 1.4.x peers still work (they refuse a second connection).
+- A chat stays listed after disconnecting until removed (X); history is in memory only. A device that comes back is matched by token, then by name, so two devices with the same name can share a disconnected chat.
+- Received files go to `Downloads\PC-Chat`, never overwriting.
 
 ## Progress (2026-12-22)
 - 1.0.0: the user confirmed it works great between their PCs.
@@ -71,7 +74,16 @@ README.md       what the app is and how to build it
 
 - 2026-12-23: released v1.4.2 (PC-Chat.exe and PC-Chat.apk) and the website. password.txt holds the password on two lines because apksigner reads one per password. If `dotnet publish` signing fails, sign the unsigned APK with build-tools `apksigner` and check with `apksigner verify`.
 
+## Progress (2026-12-29)
+- 1.5.0: several chats at the same time. PC: chat list in a left side bar with unread counts, per-chat history and draft. Phone: chat chips under the header (no side bar on a narrow screen), Disconnect all on the notification, "Send to" picker when sharing with several connected.
+- Fixed in passing: Disconnect from the connecting side closed the socket before sending the goodbye.
+- Verified: self-test (24 checks) passes, both builds have no errors, PC screenshots in both themes, `--demo` run. Not tried: between real devices, and the Android app at all (no phone connected).
+- Update button on both apps (sidebar on PC, header on phone): compares with the latest GitHub release tag (`vX.Y.Z`) and opens the download in the browser; no self-replacing. Release assets must keep the names PC-Chat.exe and PC-Chat.apk. The GitHub request was checked (returns 1.4.2); the buttons have not been pressed.
+- PC build is in publish\ (publish-new\ was in use). 
+
 ## Todo
+- [ ] Try 1.5.0 on real devices: two or more chats at once; on the phone the chips, share picker and notifications
+- [x] 2026-12-29: released v1.5.0 (PC-Chat.exe, PC-Chat.apk), website and demo media updated; demo renders at scale 1.1 so two wider windows fit 1920
 - [ ] Test by hand: Share from another app, tap to open a received file, light theme, reconnect after Wi-Fi drops, against the real PC app
 - [ ] User to put 1.4.0 on both PCs; test Accept from the notification, and connecting with the phone screen locked
 - [ ] User to back up %USERPROFILE%\.pc-chat-signing; uninstall the debug build on the phone before installing the release APK

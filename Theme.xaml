@@ -76,6 +76,31 @@
         <Setter Property="Padding" Value="8,5" />
     </Style>
 
+    <!-- A row in the chat list: full width, its background shows which one is open. -->
+    <Style x:Key="Chat" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid Background="Transparent">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="8" />
+                        <Border x:Name="Veil" Background="{DynamicResource Veil}" CornerRadius="8" Opacity="0" />
+                        <Border x:Name="Focus" BorderBrush="{DynamicResource Accent}" BorderThickness="2" CornerRadius="8" Visibility="Hidden" />
+                        <ContentPresenter Margin="{TemplateBinding Padding}" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Focus" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Veil" Property="Opacity" Value="1" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Text boxes are bare: the card around them draws the border. -->
     <ContextMenu x:Key="EditMenu" x:Shared="False">
         <MenuItem Command="ApplicationCommands.Cut" />
