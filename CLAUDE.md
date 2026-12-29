@@ -1,6 +1,6 @@
 # PC-Chat
 
-Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.6.0**.
+Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.7.0**.
 
 ## Commands
 - Build: `dotnet build -c Release`
@@ -26,11 +26,11 @@ Theme.cs        light (desert brown) and dark colours, title bar, animations
 Link.cs         connections: one Chat per device; TLS, framing, text, files, reconnect
 Fonts/          Inter (interface) and JetBrains Mono (messages, typing), OFL, copied from PDFCraft-MAA
 Discovery.cs    finds other PC-Chat windows by UDP broadcast
-Updates.cs      asks GitHub for the latest release (update button, both apps)
+Updates.cs      latest GitHub release: version check, checked download (update button, both apps)
 Demo.cs         scripted two-window recording for the README
 LICENSE         GPL-3.0
 app.ico         app icon (chat bubble)
-android/        phone app: MainActivity.cs (screen), Hub.cs (connection state), HubService.cs (background, notifications); builds Link.cs, Discovery.cs and Updates.cs from the root
+android/        phone app: MainActivity.cs (screen), Hub.cs (connection state), HubService.cs (background, notifications); builds Link.cs, Discovery.cs and Updates.cs from the root; Installer.cs installs a downloaded APK
 tools/          make_icon.py, render_demo.py
 docs/           README screenshots, demo.gif, demo.mp4, icon.png
 publish/        PC-Chat.exe, the single file to copy to each PC (not in git)
@@ -85,7 +85,11 @@ README.md       what the app is and how to build it
 - 1.6.0 (2026-12-29, released): group chat (PC "New group" button; host shows "Members"), Android TV remote support (focus rings, chips updated in place, one-line box with Send key on TV, leanback launcher and banner). Self-test (33 checks, includes the group) passes; both builds clean; APK manifest has the leanback launcher. Not tried: any Android or TV screen (no device or TV emulator image here), a group between real devices.
 - PC exe and release-signed APK are in publish\.
 
+- 1.7.0 (2026-12-29, released): one-click update. PC downloads beside the exe, checks size and SHA-256 from GitHub's asset digest, renames the running exe to .old, restarts with `--updated <pid>`. Android uses PackageInstaller (REQUEST_INSTALL_PACKAGES; system confirm; notification to reopen). Release assets must keep their names and have a digest. PC path tested for real (a 1.5.9 build updated itself to released 1.6.0); Android path never run. Demo now has a three-PC group scene (pushed, 4c9a2c3).
+
 ## Todo
+- [ ] Try the one-click update on a phone
+- [x] 2026-12-29: released v1.7.0; one-click update can first be seen on the release after it
 - [ ] Try the group on real devices, and the TV remote on an Android TV
 - [x] 2026-12-29: released v1.6.0 (demo media still from 1.5.0; the only visible change is the group button)
 - [ ] Try the update button from 1.5.0 to 1.6.0 (PC and phone)

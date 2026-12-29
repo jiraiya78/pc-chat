@@ -368,25 +368,71 @@ public sealed class MainWindow : Window
     async Task CheckForUpdate(Button button)
     {
         button.IsEnabled = false;
-        var mine = Version.Parse(typeof(MainWindow).Assembly.GetName().Version!.ToString(3));
-        string title, body;
-        string? yes = null;
+        await asking.WaitAsync();
         try
         {
-            var latest = await Updates.Latest();
-            if (latest > mine)
+            var mine = Version.Parse(typeof(MainWindow).Assembly.GetName().Version!.ToString(3));
+            var latest = await Updates.Latest(Updates.Exe);
+            if (latest.Version <= mine)
             {
-                title = $"Version {latest} is out";
-                body = $"You have {mine}. Download it, close PC-Chat, then replace your PC-Chat.exe with the new one.";
-                yes = "Download";
+                await ShowCard("You're up to date", $"This is version {mine}. The latest release is {latest.Version}.", null, "Close");
+                return;
             }
-            else (title, body) = ("You're up to date", $"This is version {mine}. The latest release is {latest}.");
+            var lose = link?.Chats.Any(c => c.Connected) == true ? " Connections will close and the chats on screen are cleared." : "";
+            if (await ShowCard($"Version {latest.Version} is out", $"You have {mine}. PC-Chat will download it and restart.{lose}", "Update now", "Not now"))
+                await Install(latest);
         }
-        catch (Exception ex) { (title, body) = ("Couldn't check for updates", ex.Message); }
-
-        await asking.WaitAsync();
-        try { if (await ShowCard(title, body, yes, yes == null ? "Close" : "Not now")) Open(Updates.Exe); }
+        catch (Exception ex)
+        {
+            if (await ShowCard("Couldn't update", ex.Message, "Open download page", "Close")) Open(Updates.Page);
+        }
         finally { asking.Release(); button.IsEnabled = true; }
+    }
+
+    /// <summary>Downloads beside this exe, swaps the two and starts the new one. Windows lets a running exe be renamed.</summary>
+    async Task Install(Release release)
+    {
+        var exe = Environment.ProcessPath!;
+        var fresh = exe + ".new";
+        var old = exe + ".old";
+
+        var text = new TextBlock { Text = $"Downloading {release.Version}…", FontSize = 17, FontWeight = FontWeights.SemiBold };
+        var bar = new ProgressBar { Maximum = 1, Width = 280, Margin = new Thickness(0, 14, 0, 0) };
+        var body = new StackPanel();
+        body.Children.Add(text);
+        body.Children.Add(bar);
+        var card = Card(body, new Thickness(22), new Thickness(1), new CornerRadius(14));
+        card.HorizontalAlignment = HorizontalAlignment.Center;
+        card.VerticalAlignment = VerticalAlignment.Center;
+        var overlay = Overlay(card);
+        page.IsEnabled = false;
+        try
+        {
+            double done = 0;
+            var download = Task.Run(() => Updates.Download(release, fresh, v => Volatile.Write(ref done, v)));
+            while (!download.IsCompleted)
+            {
+                bar.Value = Volatile.Read(ref done);
+                await Task.WhenAny(download, Task.Delay(100));
+            }
+            await download;
+
+            File.Delete(old);
+            File.Move(exe, old);
+            try { File.Move(fresh, exe); }
+            catch { File.Move(old, exe); throw; }
+        }
+        finally
+        {
+            page.IsEnabled = true;
+            layers.Children.Remove(overlay);
+        }
+
+        // Free the port before the new one asks for it.
+        discovery?.Dispose();
+        link?.Dispose();
+        Process.Start(new ProcessStartInfo(exe, $"--updated {Environment.ProcessId}") { UseShellExecute = false });
+        Close();
     }
 
     /// <summary>A card over the window with up to two answers. Goes away as "no" after a minute.</summary>

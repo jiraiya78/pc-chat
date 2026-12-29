@@ -29,7 +29,7 @@ PC-Chat is a small app for Windows and Android that sends text and files between
 - Two Windows 64-bit PCs on the same local network (developed and used on Windows 11)
 - Several chats at once, and one group chat hosted by a PC (it passes messages and files on, so it must stay open)
 - The Android app also works on Android TV with the remote
-- No automatic updates: the update button asks GitHub for the latest release only when you press it
+- No automatic updates: the update button asks GitHub only when you press it, then downloads, checks and installs the new version
 - A file interrupted by a dropped connection is not resumed; send it again
 - The first connection does not verify the other PC's identity, so use it on a network you trust, not public Wi-Fi
 - The phone app needs Android 11 or later and the same network as the PC

@@ -9,8 +9,8 @@
     <AssemblyName>PC-Chat.Android</AssemblyName>
     <RootNamespace>PCChat.Droid</RootNamespace>
     <ApplicationId>io.github.jiraiya78.pcchat</ApplicationId>
-    <ApplicationVersion>5</ApplicationVersion>
-    <ApplicationDisplayVersion>1.6.0</ApplicationDisplayVersion>
+    <ApplicationVersion>6</ApplicationVersion>
+    <ApplicationDisplayVersion>1.7.0</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <JavaSdkDirectory Condition="'$(JavaSdkDirectory)' == ''">C:\Program Files\Android\Android Studio\jbr</JavaSdkDirectory>
     <AndroidSdkDirectory Condition="'$(AndroidSdkDirectory)' == ''">$(LOCALAPPDATA)\Android\Sdk</AndroidSdkDirectory>

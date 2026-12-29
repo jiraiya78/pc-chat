@@ -17,9 +17,20 @@ public static class Program
         var app = new Application();
         if (args is ["--demo", var frames]) return Demo.Record(app, frames);
         if (args is ["--shot", var png, .. var options]) return Shot(app, png, options);
+        AfterUpdate(args);
         Theme.Load(app);
         app.Run(new MainWindow());
         return 0;
+    }
+
+    /// <summary>Waits for the version that started this one to go, and deletes its file.</summary>
+    static void AfterUpdate(string[] args)
+    {
+        if (args is ["--updated", var id] && int.TryParse(id, out var old))
+            try { System.Diagnostics.Process.GetProcessById(old).WaitForExit(10_000); }
+            catch { } // already gone
+        try { File.Delete(Environment.ProcessPath + ".old"); }
+        catch { }
     }
 
     /// <summary>Renders the window with sample content to a PNG (to check the layout without a second PC).</summary>

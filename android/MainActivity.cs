@@ -476,33 +476,64 @@ public sealed class MainActivity : Activity
         if (checking) return;
         checking = true;
         Say("Checking for updates…");
-        var mine = Version.Parse(PackageManager!.GetPackageInfo(PackageName!, 0)!.VersionName!);
-        var dialog = new AlertDialog.Builder(this);
         try
         {
-            var latest = await Updates.Latest();
-            if (latest > mine)
-                dialog.SetTitle($"Version {latest} is out")!
-                    .SetMessage($"You have {mine}. Download the APK, then open it to install.")!
-                    .SetPositiveButton("Download", (_, _) => Browse(Updates.Apk))!
+            var mine = Version.Parse(PackageManager!.GetPackageInfo(PackageName!, 0)!.VersionName!);
+            var latest = await Updates.Latest(Updates.Apk);
+            if (IsFinishing || IsDestroyed) return;
+            var dialog = new AlertDialog.Builder(this);
+            if (latest.Version > mine)
+                dialog.SetTitle($"Version {latest.Version} is out")!
+                    .SetMessage($"You have {mine}. PC-Chat will download it, then Android asks you to confirm. Connections close while it installs.")!
+                    .SetPositiveButton("Update now", (_, _) => Install(latest))!
                     .SetNegativeButton("Not now", (_, _) => { });
             else
                 dialog.SetTitle("You're up to date")!
-                    .SetMessage($"This is version {mine}. The latest release is {latest}.")!
+                    .SetMessage($"This is version {mine}. The latest release is {latest.Version}.")!
                     .SetPositiveButton("Close", (_, _) => { });
+            dialog.Show();
         }
-        catch (Exception ex)
-        {
-            dialog.SetTitle("Couldn't check for updates")!.SetMessage(ex.Message)!.SetPositiveButton("Close", (_, _) => { });
-        }
-        checking = false;
-        if (!IsFinishing && !IsDestroyed) dialog.Show();
+        catch (Exception ex) { UpdateFailed(ex.Message); }
+        finally { checking = false; }
     }
 
-    void Browse(string url)
+    async void Install(Release release)
     {
-        try { StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(url))); }
-        catch (ActivityNotFoundException) { Say("No browser found."); }
+        if (checking) return;
+        checking = true;
+        var bar = new ProgressBar(this, null, global::Android.Resource.Attribute.ProgressBarStyleHorizontal) { Max = 1000 };
+        bar.SetPadding(Dp(24), Dp(16), Dp(24), 0);
+        var waiting = new AlertDialog.Builder(this).SetTitle($"Downloading {release.Version}…")!.SetView(bar)!.SetCancelable(false)!.Show()!;
+        try
+        {
+            var file = System.IO.Path.Combine(CacheDir!.AbsolutePath, "update.apk");
+            var context = ApplicationContext!;
+            await Task.Run(async () =>
+            {
+                await Updates.Download(release, file, v => RunOnUiThread(() => bar.Progress = (int)(1000 * v)));
+                try { Installer.Start(context, file); }
+                finally { File.Delete(file); }
+            });
+        }
+        catch (Exception ex) { UpdateFailed(ex.Message); }
+        finally
+        {
+            checking = false;
+            if (!IsDestroyed) waiting.Dismiss();
+        }
+    }
+
+    void UpdateFailed(string why)
+    {
+        if (IsFinishing || IsDestroyed) return;
+        new AlertDialog.Builder(this).SetTitle("Couldn't update")!.SetMessage(why)!
+            .SetPositiveButton("Open download page", (_, _) =>
+            {
+                try { StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(Updates.Page))); }
+                catch (ActivityNotFoundException) { Say("No browser found."); }
+            })!
+            .SetNegativeButton("Close", (_, _) => { })!
+            .Show();
     }
 
     // ── Sending ──
