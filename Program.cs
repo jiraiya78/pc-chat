@@ -124,6 +124,8 @@ public static class Program
             Check("file B→A", await Wait(() => File.Exists(Path.Combine(dir, "a-got", "blob.bin"))));
             Check("same name is not overwritten", await Wait(() => File.Exists(Path.Combine(got, "blob (2).bin"))));
             Check("no failed or partial files", await Wait(() => items.All(i => i.Finished && i.Error == null)) && !Directory.EnumerateFiles(dir, "*.part", SearchOption.AllDirectories).Any());
+            Check("links are found", Links.Find("see https://example.com/a_(b), www.test.org. and file://c:/x or (http://x.io)").Select(l => l.Url)
+                .SequenceEqual(["https://example.com/a_(b)", "https://www.test.org", "http://x.io"]));
             Check("unsafe names are cleaned", Link.SafeName(@"..\..\C:\CON\x?.txt") == "C_/_CON/x_.txt");
 
             // A second chat at the same time.

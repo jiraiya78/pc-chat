@@ -817,8 +817,7 @@ public sealed class MainWindow : Window
 
     void AddText(View view, string who, string text, bool mine)
     {
-        var body = new TextBox { Text = text, IsReadOnly = true, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(-2, 4, -2, 0), FontSize = 14.5 };
-        body.SetResourceReference(FontFamilyProperty, "CodeFont");
+        var body = MessageBody(text);
         var copy = SmallButton("\uE8C8", "Copy");
         copy.Click += async (_, _) =>
         {
@@ -833,6 +832,45 @@ public sealed class MainWindow : Window
         panel.Children.Add(copy);
         var line = text.ReplaceLineEndings(" ").Trim();
         Add(view, panel, mine, (mine ? "You: " : "") + (line.Length > 60 ? line[..60] : line));
+    }
+
+    /// <summary>Selectable text; with web addresses in it, they can be clicked too.</summary>
+    static FrameworkElement MessageBody(string text)
+    {
+        var links = Links.Find(text).ToList();
+        if (links.Count == 0)
+        {
+            var plain = new TextBox { Text = text, IsReadOnly = true, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(-2, 4, -2, 0), FontSize = 14.5 };
+            plain.SetResourceReference(FontFamilyProperty, "CodeFont");
+            return plain;
+        }
+
+        var line = new System.Windows.Documents.Paragraph { Margin = default };
+        int at = 0;
+        foreach (var (start, length, url) in links)
+        {
+            line.Inlines.Add(new System.Windows.Documents.Run(text[at..start]));
+            var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(text.Substring(start, length))) { ToolTip = "Open in your browser", Cursor = Cursors.Hand };
+            link.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Accent");
+            link.Click += (_, _) => Open(url);
+            line.Inlines.Add(link);
+            at = start + length;
+        }
+        line.Inlines.Add(new System.Windows.Documents.Run(text[at..]));
+
+        var rich = new RichTextBox { Margin = new Thickness(-5, 0, 0, 0), IsReadOnly = true, IsDocumentEnabled = true, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalAlignment = HorizontalAlignment.Left, FontSize = 14.5 };
+        rich.SetResourceReference(FontFamilyProperty, "CodeFont");
+        rich.Document = new System.Windows.Documents.FlowDocument(line) { PagePadding = default };
+        rich.Document.SetResourceReference(System.Windows.Documents.FlowDocument.FontFamilyProperty, "CodeFont");
+        rich.Document.FontSize = 14.5;
+        // A RichTextBox takes all the width it can get; a hidden copy of the text says how much it needs.
+        var size = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Hidden, FontSize = 14.5, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, MaxHeight = 220 };
+        size.SetResourceReference(TextBlock.FontFamilyProperty, "CodeFont");
+        size.SizeChanged += (_, e) => rich.Width = e.NewSize.Width + 14;
+        var both = new Grid { Margin = new Thickness(0, 4, 0, 0) };
+        both.Children.Add(size);
+        both.Children.Add(rich);
+        return both;
     }
 
     internal void AddFile(FileItem item) => AddFile(current!, item);

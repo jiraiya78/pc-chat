@@ -1,6 +1,6 @@
 # PC-Chat
 
-Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.7.0**.
+Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.7.1**.
 
 ## Commands
 - Build: `dotnet build -c Release`
@@ -26,6 +26,7 @@ Theme.cs        light (desert brown) and dark colours, title bar, animations
 Link.cs         connections: one Chat per device; TLS, framing, text, files, reconnect
 Fonts/          Inter (interface) and JetBrains Mono (messages, typing), OFL, copied from PDFCraft-MAA
 Discovery.cs    finds other PC-Chat windows by UDP broadcast
+Links.cs        finds web addresses in messages (both apps; http and https only)
 Updates.cs      latest GitHub release: version check, checked download (update button, both apps)
 Demo.cs         scripted two-window recording for the README
 LICENSE         GPL-3.0
@@ -87,7 +88,11 @@ README.md       what the app is and how to build it
 
 - 1.7.0 (2026-12-29, released): one-click update. PC downloads beside the exe, checks size and SHA-256 from GitHub's asset digest, renames the running exe to .old, restarts with `--updated <pid>`. Android uses PackageInstaller (REQUEST_INSTALL_PACKAGES; system confirm; notification to reopen). Release assets must keep their names and have a digest. PC path tested for real (a 1.5.9 build updated itself to released 1.6.0); Android path never run. Demo now has a three-PC group scene (pushed, 4c9a2c3).
 
+- 1.7.1 (2026-12-29, released): phone cursor left the typing box after Send or an incoming message, because ScrollView.FullScroll moves focus; now SmoothScrollTo. Not checked on a device.
+- 1.7.1 also: web links in messages are clickable on both apps (PC uses a RichTextBox only for messages with a link). No link has been clicked.
+
 ## Todo
+- [ ] Check the phone cursor stays in the box; releasing 1.7.1 also tests one-click update from 1.7.0
 - [ ] Try the one-click update on a phone
 - [x] 2026-12-29: released v1.7.0; one-click update can first be seen on the release after it
 - [ ] Try the group on real devices, and the TV remote on an Android TV

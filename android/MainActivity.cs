@@ -642,7 +642,7 @@ public sealed class MainActivity : Activity
             divider.Gravity = GravityFlags.Center;
             divider.SetPadding(0, Dp(4), 0, Dp(14));
             history.AddView(divider, Size(Fill, Wrap));
-            scroll.Post(() => scroll.FullScroll(FocusSearchDirection.Down));
+            ScrollToEnd();
             return;
         }
         var bubble = new LinearLayout(this) { Orientation = Orientation.Vertical };
@@ -657,6 +657,17 @@ public sealed class MainActivity : Activity
             var body = Label(value, 14, text, code);
             body.SetTextIsSelectable(!tv); // a remote would get stuck in it
             body.SetPadding(0, Dp(4), 0, Dp(6));
+            var links = Links.Find(value).ToList();
+            if (links.Count > 0)
+            {
+                var marked = new SpannableString(value);
+                foreach (var (start, length, url) in links)
+                    marked.SetSpan(new global::Android.Text.Style.URLSpan(url), start, start + length, SpanTypes.ExclusiveExclusive);
+                body.TextFormatted = marked;
+                body.SetLinkTextColor(accent);
+                body.MovementMethod = global::Android.Text.Method.LinkMovementMethod.Instance; // opens the default browser
+                body.Background = Ring(Color.Transparent, 8, null, accent); // the remote can stop on it
+            }
             bubble.AddView(body);
             var copy = Label("Copy", 13, accent, strong);
             copy.Gravity = GravityFlags.Right;
@@ -690,8 +701,11 @@ public sealed class MainActivity : Activity
         place.BottomMargin = Dp(10);
         history.AddView(bubble, place);
         UpdateFiles();
-        scroll.Post(() => scroll.FullScroll(FocusSearchDirection.Down));
+        ScrollToEnd();
     }
+
+    /// <summary>Not FullScroll: that also moves the focus, taking the cursor out of the typing box.</summary>
+    void ScrollToEnd() => scroll.Post(() => scroll.SmoothScrollTo(0, history.Height));
 
     void UpdateFiles()
     {
