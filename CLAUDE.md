@@ -1,6 +1,6 @@
 # PC-Chat
 
-Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.8.0**.
+Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.8.1**.
 
 ## Commands
 - Build: `dotnet build -c Release`
@@ -32,7 +32,7 @@ Updates.cs      latest GitHub release: version check, checked download (update b
 Demo.cs         scripted two-window recording for the README
 LICENSE         GPL-3.0
 app.ico         app icon (chat bubble)
-android/        phone app: MainActivity.cs (screen), Hub.cs (connection state), HubService.cs (background, notifications); builds Link.cs, Discovery.cs, Updates.cs, Links.cs and Trust.cs from the root; Installer.cs installs a downloaded APK
+android/        phone app: MainActivity.cs (screen), Hub.cs (connection state), HubService.cs (background, notifications); builds Link.cs, Discovery.cs, Updates.cs, Links.cs and Trust.cs from the root; Installer.cs installs a downloaded APK; Resources/drawable/ic_*.xml are the button icons
 tools/          make_icon.py, render_demo.py
 docs/           README screenshots, demo.gif, demo.mp4, icon.png
 publish/        PC-Chat.exe, the single file to copy to each PC (not in git)
@@ -96,7 +96,10 @@ README.md       what the app is and how to build it
 ## Progress (2026-12-30)
 - 1.8.0 (released 2026-12-30): "Always accept from this device" on the connect request (both apps, and the phone's notification), an "Auto-accept all" switch (PC side bar, phone footer) and a "Trusted devices" list to forget them. Self-test passes (41 checks); PC screenshots checked in both themes. Not tried: anything on a phone, or between real devices. PC exe and release-signed APK are in publish\.
 
+- 1.8.1 (released 2026-12-30): phone UI decluttered. Downloads, Settings, Find, Connect, Disconnect/Reconnect and Send are icon buttons; auto-accept all, trusted devices, auto-copy, sound and update check moved to a full-screen Settings page. Builds clean; no screen seen (no device or emulator image). Only the Android app changed.
+
 ## Todo
+- [ ] Check the 1.8.1 phone layout and Settings page on a phone (and TV)
 - [ ] Try 1.8.0 on real devices: always accept (after restarting both), forget, auto-accept all, and the phone's notification button
 - [x] 2026-12-30: released v1.8.0, website updated
 - [ ] Check the phone cursor stays in the box; releasing 1.7.1 also tests one-click update from 1.7.0

@@ -30,14 +30,14 @@ public sealed class MainActivity : Activity
     TextView status = null!, own = null!;
     LinearLayout chips = null!;
     HorizontalScrollView strip = null!;
-    Button again = null!, remove = null!;
+    ImageButton again = null!;
+    Button remove = null!;
     Talk? shown; // whose messages are on screen
     bool tv;    // driven by a remote
-    Button find = null!;
+    ImageButton find = null!;
     readonly Dictionary<Talk, Button> chipFor = new();
     View dot = null!;
     EditText address = null!, input = null!;
-    Button connect = null!;
     LinearLayout history = null!;
     ScrollView scroll = null!;
     TextView empty = null!;
@@ -188,6 +188,25 @@ public sealed class MainActivity : Activity
         return b;
     }
 
+    ImageButton Icon(int picture, string name, bool primary, Action click)
+    {
+        var b = new ImageButton(this) { ContentDescription = name, TooltipText = name, StateListAnimator = null };
+        b.SetImageResource(picture);
+        b.ImageTintList = ColorStateList.ValueOf(primary ? onAccent : text);
+        b.SetScaleType(ImageView.ScaleType.FitCenter);
+        b.Background = Ring(primary ? accent : surface, 10, primary ? null : line, primary ? text : accent);
+        b.SetPadding(Dp(11), Dp(11), Dp(11), Dp(11));
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    /// <summary>What the disconnect button does just now.</summary>
+    void Again(bool on)
+    {
+        again.SetImageResource(on ? Resource.Drawable.ic_disconnect : Resource.Drawable.ic_reconnect);
+        again.ContentDescription = again.TooltipText = on ? "Disconnect" : "Reconnect";
+    }
+
     EditText Field(string hint, Typeface face)
     {
         var e = new EditText(this) { Hint = hint, TextSize = 15, Typeface = face };
@@ -225,7 +244,7 @@ public sealed class MainActivity : Activity
         header.SetPadding(Dp(14), Dp(10), Dp(14), Dp(12));
         var title = Label("PC-Chat", 21, text, strong);
         var version = Label("v" + PackageManager!.GetPackageInfo(PackageName!, 0)!.VersionName, 12, muted);
-        header.AddView(Row((title, Size(Wrap, Wrap)), (version, After(Size(0, Wrap, 1), 7)), (Press("Update", false, CheckForUpdate), Size(Wrap, Dp(40))), (Press("Downloads", false, OpenDownloads), After(Size(Wrap, Dp(40))))));
+        header.AddView(Row((title, Size(Wrap, Wrap)), (version, After(Size(0, Wrap, 1), 7)), (Icon(Resource.Drawable.ic_download, "Downloads", false, OpenDownloads), Size(Dp(44), Dp(44))), (Icon(Resource.Drawable.ic_settings, "Settings", false, ShowSettings), After(Size(Dp(44), Dp(44))))));
         dot = new View(this);
         status = Label("", 13, muted);
         var dotSize = Size(Dp(8), Dp(8));
@@ -240,8 +259,8 @@ public sealed class MainActivity : Activity
         address.ImeOptions = global::Android.Views.InputMethods.ImeAction.Go;
         address.EditorAction += (_, e) => { if (e.ActionId == global::Android.Views.InputMethods.ImeAction.Go) ConnectTyped(); else e.Handled = false; };
         address.Text = Settings.Address;
-        connect = Press("Connect", true, ConnectTyped);
-        header.AddView(Row((address, Size(0, Wrap, 1)), (find = Press("Find", false, Find), After(Size(Wrap, Dp(46)))), (connect, After(Size(Wrap, Dp(46))))));
+        find = Icon(Resource.Drawable.ic_find, "Find PCs", false, Find);
+        header.AddView(Row((address, Size(0, Wrap, 1)), (find, After(Size(Dp(48), Dp(46)))), (Icon(Resource.Drawable.ic_connect, "Connect", true, ConnectTyped), After(Size(Dp(48), Dp(46))))));
 
         chips = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         strip = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false };
@@ -251,10 +270,10 @@ public sealed class MainActivity : Activity
 
         // The chat being shown.
         statusRow.SetPadding(0, 0, 0, 0);
-        again = Press("Disconnect", false, DisconnectOrReconnect);
+        again = Icon(Resource.Drawable.ic_disconnect, "Disconnect", false, DisconnectOrReconnect);
         remove = Press("✕", false, () => { if (shown != null) Hub.Remove(shown); });
         remove.ContentDescription = "Remove this chat";
-        var bar = Row((statusRow, Size(0, Wrap, 1)), (again, After(Size(Wrap, Dp(40)))), (remove, After(Size(Wrap, Dp(40)))));
+        var bar = Row((statusRow, Size(0, Wrap, 1)), (again, After(Size(Dp(44), Dp(40)))), (remove, After(Size(Dp(44), Dp(40)))));
         bar.SetGravity(GravityFlags.CenterVertical);
         bar.SetPadding(0, Dp(8), 0, 0);
         header.AddView(bar);
@@ -286,43 +305,11 @@ public sealed class MainActivity : Activity
             input.EditorAction += (_, e) => { if (e.ActionId == global::Android.Views.InputMethods.ImeAction.Send) SendTyped(); else e.Handled = false; };
         }
         var attach = Size(Dp(48), Dp(46));
-        var send = After(Size(Wrap, Dp(46)));
+        var send = After(Size(Dp(52), Dp(46)));
         attach.Gravity = send.Gravity = GravityFlags.Bottom;
         var plus = Press("+", false, Pick);
         plus.ContentDescription = "Send files";
-        footer.AddView(Row((plus, attach), (input, After(Size(0, Wrap, 1))), (Press("Send", true, SendTyped), send)));
-        var auto = new CheckBox(this) { Text = "Auto-copy received text", Typeface = ui, TextSize = 13, Checked = Settings.AutoCopy };
-        auto.SetTextColor(muted);
-        auto.ButtonTintList = ColorStateList.ValueOf(accent);
-        auto.Background = Ring(surface, 8, null, accent);
-        auto.SetPadding(0, Dp(6), Dp(10), Dp(6));
-        auto.CheckedChange += (_, e) => Settings.AutoCopy = e.IsChecked;
-        var sound = new CheckBox(this) { Text = "Sound", Typeface = ui, TextSize = 13, Checked = Settings.Sound };
-        sound.SetTextColor(muted);
-        sound.ButtonTintList = ColorStateList.ValueOf(accent);
-        sound.Background = Ring(surface, 8, null, accent);
-        sound.SetPadding(0, Dp(6), Dp(10), Dp(6));
-        sound.CheckedChange += (_, e) => Settings.Sound = e.IsChecked;
-        footer.AddView(Row((auto, Size(Wrap, Wrap)), (sound, After(Size(Wrap, Wrap), 16))));
-        var everyone = new CheckBox(this) { Text = "Auto-accept all", Typeface = ui, TextSize = 13, Checked = Hub.Link?.Trust?.AcceptAll == true };
-        everyone.SetTextColor(muted);
-        everyone.ButtonTintList = ColorStateList.ValueOf(accent);
-        everyone.Background = Ring(surface, 8, null, accent);
-        everyone.SetPadding(0, Dp(6), Dp(10), Dp(6));
-        everyone.CheckedChange += (_, e) =>
-        {
-            if (Hub.Link?.Trust is not { } trust || trust.AcceptAll == e.IsChecked) return;
-            trust.AcceptAll = e.IsChecked;
-            if (e.IsChecked) Say("Any device on your network can now connect and send files without asking.");
-        };
-        var trusted = Label("Trusted devices", 13, accent, strong);
-        trusted.SetPadding(Dp(8), Dp(6), Dp(8), Dp(6));
-        trusted.Focusable = true;
-        trusted.Background = Ring(surface, 8, null, accent);
-        trusted.Click += (_, _) => ShowTrusted();
-        var last = Row((everyone, Size(Wrap, Wrap)), (new View(this), Size(0, 0, 1)), (trusted, Size(Wrap, Wrap)));
-        last.SetGravity(GravityFlags.CenterVertical);
-        footer.AddView(last);
+        footer.AddView(Row((plus, attach), (input, After(Size(0, Wrap, 1))), (Icon(Resource.Drawable.ic_send, "Send", true, SendTyped), send)));
         page.AddView(footer, Size(Fill, Wrap));
 
         // TVs can cut off the edges of the picture.
@@ -405,7 +392,7 @@ public sealed class MainActivity : Activity
         var chat = shown?.Chat;
         bool connected = chat?.Connected == true, on = connected || chat?.Active == true;
         dot.Background = Shape(connected ? good : on ? wait : line, 4);
-        again.Text = on ? "Disconnect" : "Reconnect";
+        Again(on);
         bool hadFocus = again.HasFocus || remove.HasFocus;
         remove.Visibility = shown == null ? ViewStates.Gone : ViewStates.Visible;
         again.Visibility = shown == null || chat!.IsGroup ? ViewStates.Gone : ViewStates.Visible; // a group is left with ✕
@@ -435,6 +422,82 @@ public sealed class MainActivity : Activity
     }
 
     void ShowOwnAddress() => own.Text = Hub.OwnAddress;
+
+    /// <summary>A full-screen page over the chat; Back closes it, and a connect request still shows on top.</summary>
+    void ShowSettings()
+    {
+        var page = new Dialog(this, global::Android.Resource.Style.ThemeDeviceDefaultDayNight);
+        page.RequestWindowFeature((int)WindowFeatures.NoTitle);
+
+        var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        list.SetPadding(Dp(14), Dp(10), Dp(14), Dp(14));
+        list.AddView(Row((Label("Settings", 21, text, strong), Size(0, Wrap, 1)), (Press("Done", false, page.Dismiss), Size(Wrap, Dp(40)))));
+
+        void Heading(string value)
+        {
+            var label = Label(value, 13, accent, strong);
+            label.SetPadding(Dp(4), Dp(18), 0, Dp(6));
+            list.AddView(label);
+        }
+        void Item(View view)
+        {
+            var place = Size(Fill, Wrap);
+            place.BottomMargin = Dp(8);
+            list.AddView(view, place);
+        }
+        void Toggle(string name, string about, bool on, Action<bool> changed)
+        {
+            var value = new SpannableString($"{name}\n{about}");
+            value.SetSpan(new global::Android.Text.Style.ForegroundColorSpan(muted), name.Length, value.Length(), SpanTypes.ExclusiveExclusive);
+            value.SetSpan(new global::Android.Text.Style.RelativeSizeSpan(0.85f), name.Length, value.Length(), SpanTypes.ExclusiveExclusive);
+            var box = new Switch(this) { Typeface = ui, TextSize = 15, Checked = on, TextFormatted = value };
+            box.SetTextColor(text);
+            box.ThumbTintList = ColorStateList.ValueOf(accent);
+            box.TrackTintList = ColorStateList.ValueOf(muted);
+            box.Background = Ring(surface, 12, line, accent);
+            box.SetPadding(Dp(14), Dp(12), Dp(14), Dp(12));
+            box.SwitchPadding = Dp(12);
+            box.CheckedChange += (_, e) => changed(e.IsChecked);
+            Item(box);
+        }
+        void Action(string name, Action click)
+        {
+            var b = Press(name, false, click);
+            b.Gravity = GravityFlags.Left | GravityFlags.CenterVertical;
+            b.TextSize = 15;
+            b.SetMinHeight(Dp(52));
+            Item(b);
+        }
+
+        Heading("Connections");
+        Toggle("Auto-accept all", "Any device on your network can connect and send files without asking.",
+            Hub.Link?.Trust?.AcceptAll == true, on => { if (Hub.Link?.Trust is { } trust) trust.AcceptAll = on; });
+        Action("Trusted devices", ShowTrusted);
+        Heading("Messages");
+        Toggle("Auto-copy received text", "Copies each message as it arrives.", Settings.AutoCopy, on => Settings.AutoCopy = on);
+        Toggle("Sound", "Play a sound when something arrives.", Settings.Sound, on => Settings.Sound = on);
+        Heading($"PC-Chat v{PackageManager!.GetPackageInfo(PackageName!, 0)!.VersionName}");
+        Action("Check for updates", CheckForUpdate);
+
+        var scroller = new ScrollView(this) { FillViewport = true };
+        scroller.SetBackgroundColor(window);
+        scroller.AddView(list);
+        if (tv) scroller.SetPadding(Dp(28), Dp(12), Dp(28), Dp(12));
+        else scroller.SetOnApplyWindowInsetsListener(new Edges());
+        page.SetContentView(scroller);
+        page.Show();
+        page.Window!.SetLayout(Fill, Fill);
+    }
+
+    sealed class Edges : Java.Lang.Object, View.IOnApplyWindowInsetsListener
+    {
+        public WindowInsets OnApplyWindowInsets(View v, WindowInsets insets)
+        {
+            var i = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout());
+            v.SetPadding(i.Left, i.Top, i.Right, i.Bottom);
+            return insets;
+        }
+    }
 
     /// <summary>The devices accepted without asking; unticking one forgets it.</summary>
     void ShowTrusted()
