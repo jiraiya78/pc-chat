@@ -65,7 +65,7 @@ public sealed class Link : IDisposable
     public const int MaxText = 4 << 20;
     public const int DefaultPort = 53400;
 
-    sealed record Hello(string Name, string Token);
+    sealed record Hello(string Name, string Token, string? Key = null, string? Proof = null);
     sealed record Offer(string Name, long Size, bool Group = false, string? From = null);
     sealed record Roster(string[] Members, bool Closed);
 
@@ -130,7 +130,9 @@ public sealed class Link : IDisposable
     public int Port { get; }
 
     // All events are raised on background threads.
-    public Func<string, string, Task<bool>>? Ask;           // name, address → accept?
+    public Func<string, string, bool, Task<Allow>>? Ask;   // name, address, can be always accepted → accept?
+    /// <summary>Who gets in without asking; set before anyone connects. Without it, everyone is asked about.</summary>
+    public Trust? Trust;
     public event Action<Chat, string, bool>? Status;        // chat, message, connected
     public event Action<Chat, string, string>? TextReceived; // chat, who, text
     public event Action<Chat, FileItem>? FileAdded;
@@ -190,7 +192,7 @@ public sealed class Link : IDisposable
 
             bool known;
             lock (gate) known = chats.Any(x => x.Token == s.Token);
-            if (!known && !(Ask != null && await Ask(hello.Name, address))) { await Refuse(s, "declined"); return; }
+            if (!known && !await Allowed(hello, address)) { await Refuse(s, "declined"); return; }
 
             // The same device coming back gets its old chat again.
             Chat? chat;
@@ -212,6 +214,15 @@ public sealed class Link : IDisposable
             await Run(chat, s);
         }
         catch { s?.Close(); c.Close(); }
+    }
+
+    async Task<bool> Allowed(Hello hello, string address)
+    {
+        var id = Trust == null ? null : Trust.Check(hello.Key, hello.Proof, certificate.GetCertHashString(HashAlgorithmName.SHA256), hello.Token);
+        if (Trust?.AcceptAll == true || (id != null && Trust!.Has(id))) return true;
+        var answer = Ask == null ? Allow.No : await Ask(hello.Name, address, id != null);
+        if (answer == Allow.Always && id != null) Trust!.Add(id, hello.Name);
+        return answer != Allow.No;
     }
 
     static async Task Refuse(Session s, string why)
@@ -280,7 +291,8 @@ public sealed class Link : IDisposable
                 s = new Session(c, ssl) { Token = token };
                 using var abort = cts.Token.Register(s.Close);
                 await ssl.AuthenticateAsClientAsync("PC-Chat").WaitAsync(TimeSpan.FromSeconds(10), cts.Token);
-                await s.Send(Kind.Hello, JsonSerializer.SerializeToUtf8Bytes(new Hello(name, token)));
+                var proof = Trust?.Prove(seen, token);
+                await s.Send(Kind.Hello, JsonSerializer.SerializeToUtf8Bytes(new Hello(name, token, proof?.Key, proof?.Proof)));
                 var (kind, data) = await s.Read(TimeSpan.FromSeconds(70), 4096);
                 if (kind != Kind.Accept)
                 {

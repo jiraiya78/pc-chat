@@ -1,6 +1,6 @@
 # PC-Chat
 
-Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.7.1**.
+Small Windows app for two PCs on the same network: a connection that stays open until disconnected, with text and files both ways. WPF, .NET 11, no packages. Also an Android app in `android/`. Current version **1.8.0**.
 
 ## Commands
 - Build: `dotnet build -c Release`
@@ -26,12 +26,13 @@ Theme.cs        light (desert brown) and dark colours, title bar, animations
 Link.cs         connections: one Chat per device; TLS, framing, text, files, reconnect
 Fonts/          Inter (interface) and JetBrains Mono (messages, typing), OFL, copied from PDFCraft-MAA
 Discovery.cs    finds other PC-Chat windows by UDP broadcast
+Trust.cs        trusted devices, auto-accept all, and this device's identity key (both apps)
 Links.cs        finds web addresses in messages (both apps; http and https only)
 Updates.cs      latest GitHub release: version check, checked download (update button, both apps)
 Demo.cs         scripted two-window recording for the README
 LICENSE         GPL-3.0
 app.ico         app icon (chat bubble)
-android/        phone app: MainActivity.cs (screen), Hub.cs (connection state), HubService.cs (background, notifications); builds Link.cs, Discovery.cs and Updates.cs from the root; Installer.cs installs a downloaded APK
+android/        phone app: MainActivity.cs (screen), Hub.cs (connection state), HubService.cs (background, notifications); builds Link.cs, Discovery.cs, Updates.cs, Links.cs and Trust.cs from the root; Installer.cs installs a downloaded APK
 tools/          make_icon.py, render_demo.py
 docs/           README screenshots, demo.gif, demo.mp4, icon.png
 publish/        PC-Chat.exe, the single file to copy to each PC (not in git)
@@ -43,6 +44,7 @@ README.md       what the app is and how to build it
 - Own protocol over one TLS TCP socket (port 53400, TCP and UDP). LocalSend's protocol is one request per transfer, so it can't hold an open two-way session; PC-Chat does not talk to the LocalSend app.
 - File-name cleaning and adapter filtering come from `D:\AppDev\MinExplorer\LocalSend`.
 - Incoming connections need a Yes on the receiving PC. The certificate is made fresh each run and not verified on first connect (so no protection against an active attacker on the LAN); it is pinned for reconnects.
+- Trust (1.8.0): each install keeps a P-256 key (`identity.key`); the Hello carries the public key and a signature over the receiver's certificate hash and the token, so a name, address or replayed Hello is not enough. Older peers send no key: they can't be trusted, only accepted each time (or by auto-accept all). Kept in `%APPDATA%\PC-Chat` (PC) and the app's files folder (phone): `trusted.json`, `accept-all.txt`.
 - Theme follows Windows until the user toggles it; the choice is in `%APPDATA%\PC-Chat\theme.txt`. Animations are off when Windows has them off.
 - Folders open through the shell, so the default file manager (e.g. MinExplorer) gets them. "Show in folder" selects the file only when that is File Explorer.
 - Several chats at once, one per device; 1.4.x peers still work (they refuse a second connection).
@@ -91,7 +93,12 @@ README.md       what the app is and how to build it
 - 1.7.1 (2026-12-29, released): phone cursor left the typing box after Send or an incoming message, because ScrollView.FullScroll moves focus; now SmoothScrollTo. Not checked on a device.
 - 1.7.1 also: web links in messages are clickable on both apps (PC uses a RichTextBox only for messages with a link). No link has been clicked.
 
+## Progress (2026-12-30)
+- 1.8.0 (committed, not released or pushed): "Always accept from this device" on the connect request (both apps, and the phone's notification), an "Auto-accept all" switch (PC side bar, phone footer) and a "Trusted devices" list to forget them. Self-test passes (41 checks); PC screenshots checked in both themes. Not tried: anything on a phone, or between real devices. PC exe and release-signed APK are in publish\.
+
 ## Todo
+- [ ] Try 1.8.0 on real devices: always accept (after restarting both), forget, auto-accept all, and the phone's notification button
+- [ ] Release 1.8.0 (exe, APK, website and llms.txt version, sitemap date) when the user asks
 - [ ] Check the phone cursor stays in the box; releasing 1.7.1 also tests one-click update from 1.7.0
 - [ ] Try the one-click update on a phone
 - [x] 2026-12-29: released v1.7.0; one-click update can first be seen on the release after it

@@ -14,7 +14,7 @@ PC-Chat is a small app for Windows and Android that sends text and files between
 - Copy and paste text between PCs, including many lines, tabs and indentation
 - Drag, paste or pick files and folders to send them, in either direction; received files go to `Downloads\PC-Chat`
 - Finds the other PC automatically, and reconnects if the network drops
-- Encrypted connection that the receiving PC has to accept
+- Encrypted connection that the receiving PC has to accept; you can always accept a device you trust, or accept everyone (off unless you turn it on)
 - Desert brown light theme and a dark theme
 - A notification sound you can switch off
 - Android app: connect a phone to a PC, and send from other apps with Share

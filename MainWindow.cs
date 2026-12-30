@@ -52,6 +52,7 @@ public sealed class MainWindow : Window
     internal readonly TextBox input = new() { AcceptsReturn = true, AcceptsTab = true, TextWrapping = TextWrapping.Wrap, MinHeight = 38, MaxHeight = 140, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(4, 9, 4, 6), VerticalContentAlignment = VerticalAlignment.Top };
     readonly CheckBox autoCopy = new() { Content = "Auto-copy received text" };
     readonly CheckBox sound = new() { Content = "Sound", Margin = new Thickness(16, 0, 0, 0) };
+    readonly CheckBox everyone = new() { Content = "Auto-accept all", ToolTip = "Any device on your network can connect and send files without asking", Margin = new Thickness(16, 2, 8, 2) };
     DateTime sounded;
     readonly Button themeButton = IconButton("\uE708", "Switch between light and dark");
     readonly List<(FileItem Item, TextBlock Label, ProgressBar Bar)> moving = new();
@@ -128,7 +129,10 @@ public sealed class MainWindow : Window
             connect.IsEnabled = false;
             return;
         }
-        link.Ask = (name, from) => Dispatcher.InvokeAsync(() => Ask(name, from)).Task.Unwrap();
+        link.Ask = (name, from, canTrust) => Dispatcher.InvokeAsync(() => Ask(name, from, canTrust)).Task.Unwrap();
+        if (rig == null) link.Trust = new Trust(SettingsFolder);
+        everyone.IsChecked = link.Trust?.AcceptAll == true;
+        everyone.Click += (_, _) => { if (link.Trust is { } trust) trust.AcceptAll = everyone.IsChecked == true; };
         link.Status += (chat, message, connected) => Dispatcher.InvokeAsync(() => ShowStatus(chat, message, connected));
         link.TextReceived += (chat, who, text) => Dispatcher.InvokeAsync(() => Received(chat, who, text));
         link.FileAdded += (chat, item) => Dispatcher.InvokeAsync(() => AddFile(ViewOf(chat), item));
@@ -179,6 +183,9 @@ public sealed class MainWindow : Window
         var group = IconButton("\uE716", "New group");
         group.Click += async (_, _) => await ChooseGroup();
         tools.Children.Add(group);
+        var trusted = IconButton("\uEA18", "Trusted devices");
+        trusted.Click += async (_, _) => await ShowTrusted();
+        tools.Children.Add(trusted);
         var chats = new StackPanel();
         chats.Children.Add(Muted(noChats));
         chats.Children.Add(list);
@@ -187,6 +194,8 @@ public sealed class MainWindow : Window
         DockPanel.SetDock(tools, Dock.Bottom);
         side.Children.Add(names);
         side.Children.Add(tools);
+        DockPanel.SetDock(everyone, Dock.Bottom);
+        side.Children.Add(everyone);
         side.Children.Add(new ScrollViewer { Content = chats, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
         var sidebar = Card(side, default, new Thickness(0, 0, 1, 0), default);
         sidebar.Width = 220;
@@ -352,17 +361,41 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>The "may this PC connect?" card. Declines by itself after a minute, like the other side gives up.</summary>
-    internal async Task<bool> Ask(string name, string from)
+    internal async Task<Allow> Ask(string name, string from, bool canTrust)
     {
         await asking.WaitAsync();
-        try { return await AskNow(name, from); }
+        try { return await AskNow(name, from, canTrust); }
         finally { asking.Release(); }
     }
 
-    async Task<bool> AskNow(string name, string from)
+    async Task<Allow> AskNow(string name, string from, bool canTrust)
     {
         if (rig == null) { Activate(); Flash(); Chime(); }
-        return await ShowCard($"{name} wants to connect", $"From {from}. It will be able to send you text and files.", "Accept", "Decline");
+        var always = canTrust ? new CheckBox { Content = "Always accept from this device", Margin = new Thickness(0, 14, 0, 0) } : null;
+        if (!await ShowCard($"{name} wants to connect", $"From {from}. It will be able to send you text and files.", "Accept", "Decline", always)) return Allow.No;
+        return always?.IsChecked == true ? Allow.Always : Allow.Once;
+    }
+
+    /// <summary>The devices accepted without asking; unticking one forgets it.</summary>
+    async Task ShowTrusted()
+    {
+        if (link?.Trust is not { } trust) return;
+        await asking.WaitAsync();
+        try
+        {
+            var choices = trust.Devices.Select(d => (d.Id, Box: new CheckBox { Content = d.Name, IsChecked = true, Margin = new Thickness(0, 12, 0, 0) })).ToList();
+            if (choices.Count == 0)
+            {
+                await ShowCard("No trusted devices", "When a device asks to connect, tick \"Always accept from this device\". It needs PC-Chat 1.8 or later.", null, "Close");
+                return;
+            }
+            var boxes = new StackPanel();
+            foreach (var (_, box) in choices) boxes.Children.Add(box);
+            if (!await ShowCard("Trusted devices", "These connect without asking. Untick one to be asked about it again.", "Save", "Cancel", boxes)) return;
+            foreach (var (id, box) in choices)
+                if (box.IsChecked != true) trust.Forget(id);
+        }
+        finally { asking.Release(); }
     }
 
     async Task CheckForUpdate(Button button)
@@ -759,7 +792,9 @@ public sealed class MainWindow : Window
     // ── History ──
 
     /// <summary>Sound is on unless this file is there.</summary>
-    static string MuteFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PC-Chat", "mute.txt");
+    static string MuteFile => Path.Combine(SettingsFolder, "mute.txt");
+
+    static string SettingsFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PC-Chat");
 
     void SaveSound()
     {

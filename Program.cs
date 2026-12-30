@@ -48,7 +48,7 @@ public static class Program
         w.AddText("You", "Got it, thanks.\nSending the file now.", mine: true);
         w.AddFile(new FileItem { Name = "report.pdf", Size = 2_400_000, Done = 2_400_000, Finished = true, Incoming = true });
         w.AddFile(new FileItem { Name = "photos/holiday.jpg", Size = 5_000_000, Done = 3_000_000 });
-        if (options.Contains("ask")) _ = w.Ask("OTHER-PC", "192.168.1.20");
+        if (options.Contains("ask")) _ = w.Ask("OTHER-PC", "192.168.1.20", true);
         w.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         var root = (FrameworkElement)w.Content;
         var visual = new DrawingVisual();
@@ -89,12 +89,12 @@ public static class Program
             b.FileAdded += (_, i) => { lock (items) items.Add(i); };
 
             var ab = a.Open("127.0.0.1", b.Port);
-            b.Ask = (_, _) => Task.FromResult(false);
+            b.Ask = (_, _, _) => Task.FromResult(Allow.No);
             await a.Connect(ab).WaitAsync(TimeSpan.FromSeconds(10));
             Check("declined connection stays closed", !ab.Connected && b.Chats.Count == 0);
 
             int asked = 0;
-            b.Ask = (_, _) => { asked++; return Task.FromResult(true); };
+            b.Ask = (_, _, _) => { asked++; return Task.FromResult(Allow.Once); };
             _ = a.Connect(ab);
             Check("connects", await Wait(() => ab.Connected && b.Chats is [{ Connected: true }]));
             var ba = b.Chats[0];
@@ -204,6 +204,38 @@ public static class Program
             a.Dispose();
             b.Dispose();
             c.Dispose();
+
+            // Trusted devices and accepting everyone.
+            var home = new Link("Home", Path.Combine(dir, "home-got"), 0, IPAddress.Loopback) { Trust = new Trust(Path.Combine(dir, "home")) };
+            var questions = 0;
+            var answer = Allow.Always;
+            home.Ask = (_, _, canTrust) => { questions++; return Task.FromResult(canTrust ? answer : Allow.No); };
+            // Each visit is a new run of the guest, so only trust or an answer can let it in.
+            async Task<bool> Visit(Trust? who, string guestName)
+            {
+                using var guest = new Link(guestName, Path.Combine(dir, "guest-got"), 0, IPAddress.Loopback) { Trust = who };
+                var chat = guest.Open("127.0.0.1", home.Port);
+                var run = guest.Connect(chat);
+                await Wait(() => chat.Connected || run.IsCompleted);
+                var ok = chat.Connected;
+                guest.Disconnect(chat);
+                await Wait(() => home.Chats.All(x => !x.Connected));
+                return ok;
+            }
+            var friend = new Trust(Path.Combine(dir, "friend"));
+            Check("always accept: asked the first time", await Visit(friend, "Friend") && questions == 1);
+            answer = Allow.No;
+            Check("and not again, also after a restart", await Visit(new Trust(Path.Combine(dir, "friend")), "Friend") && questions == 1);
+            home.Trust = new Trust(Path.Combine(dir, "home"));
+            Check("the trusted list is saved", home.Trust.Devices is [{ Name: "Friend" }] && await Visit(friend, "Friend") && questions == 1);
+            Check("the same name is not enough", !await Visit(new Trust(Path.Combine(dir, "other")), "Friend") && questions == 2);
+            home.Trust.Forget(home.Trust.Devices[0].Id);
+            Check("a forgotten device is asked about", !await Visit(friend, "Friend") && questions == 3);
+            home.Trust.AcceptAll = true;
+            Check("accept all asks nothing", new Trust(Path.Combine(dir, "home")).AcceptAll && await Visit(null, "Old version") && questions == 3);
+            home.Trust.AcceptAll = false;
+            Check("and stops when turned off", !new Trust(Path.Combine(dir, "home")).AcceptAll && !await Visit(friend, "Friend"));
+            home.Dispose();
         }
         catch (Exception ex) { Check(ex.ToString(), false); }
         finally { try { Directory.Delete(dir, true); } catch { } }

@@ -11,7 +11,7 @@ namespace PCChat.Droid;
 public sealed class HubService : Service
 {
     const string Disconnect = "disconnect", Quit = "quit";
-    public const string Accept = "accept", Decline = "decline";
+    public const string Accept = "accept", Decline = "decline", Always = "always";
     PowerManager.WakeLock? wake;
     WifiManager.WifiLock? wifi;
 
@@ -28,7 +28,7 @@ public sealed class HubService : Service
     public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
     {
         var action = intent?.Action;
-        if (action == Accept || action == Decline) Hub.Pending?.Answer.TrySetResult(action == Accept);
+        if (action is Accept or Decline or Always) Hub.Pending?.Answer.TrySetResult(action == Accept ? Allow.Once : action == Always ? Allow.Always : Allow.No);
         if (action == Disconnect) Hub.DisconnectAll();
 
         var next = Hub.Busy ? Disconnect : Quit;
@@ -99,16 +99,19 @@ static class Notices
     static PendingIntent Answer(Context c, int request, string action) =>
         PendingIntent.GetService(c, request, new Intent(c, typeof(HubService)).SetAction(action), PendingIntentFlags.Immutable)!;
 
-    public static void Ask(Context c, string name, string from) =>
-        Manager(c).Notify(3, new Notification.Builder(c, Messages)
+    public static void Ask(Context c, string name, string from, bool canTrust)
+    {
+        var notice = new Notification.Builder(c, Messages)
             .SetSmallIcon(global::Android.Resource.Drawable.StatNotifyChat)!
             .SetContentTitle(name + " wants to connect")!
             .SetContentText("From " + from)!
             .SetContentIntent(Open(c))!
             .AddAction(Button("Accept", Answer(c, 2, HubService.Accept)))!
             .AddAction(Button("Decline", Answer(c, 3, HubService.Decline)))!
-            .SetAutoCancel(true)!
-            .Build());
+            .SetAutoCancel(true)!;
+        if (canTrust) notice.AddAction(Button("Always accept", Answer(c, 4, HubService.Always)));
+        Manager(c).Notify(3, notice.Build());
+    }
 
     public static void ClearAsk(Context c) => Manager(c).Cancel(3);
 

@@ -5,7 +5,7 @@ using Android.OS;
 namespace PCChat.Droid;
 
 sealed record Entry(string Who, bool Mine, string? Text, FileItem? File, DateTime At);
-sealed record Question(string Name, string From, TaskCompletionSource<bool> Answer);
+sealed record Question(string Name, string From, bool CanTrust, TaskCompletionSource<Allow> Answer);
 
 /// <summary>A chat as the app keeps it: its messages and what was being typed.</summary>
 sealed class Talk(Chat chat, int id)
@@ -79,6 +79,7 @@ static class Hub
         if (Link != null) return;
         try { Link = new Link(DeviceName(), DownloadFolder, Port); }
         catch (Exception ex) { failed = $"Can't listen on port {Port}: {ex.Message}"; return; }
+        Link.Trust = new Trust(App.FilesDir!.AbsolutePath);
         Link.Ask = Ask;
         Link.Status += (chat, message, connected) => main.Post(() => OnStatus(chat, message, connected));
         Link.TextReceived += (chat, who, text) => main.Post(() => Received(chat, who, text));
@@ -110,9 +111,9 @@ static class Hub
         else if (multicast.IsHeld) multicast.Release();
     }
 
-    static async Task<bool> Ask(string name, string from)
+    static async Task<Allow> Ask(string name, string from, bool canTrust)
     {
-        var q = new Question(name, from, new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var q = new Question(name, from, canTrust, new TaskCompletionSource<Allow>(TaskCreationOptions.RunContinuationsAsynchronously));
         await asking.WaitAsync(); // one question at a time
         try { return await Put(q); }
         finally { asking.Release(); }
@@ -120,14 +121,14 @@ static class Hub
 
     static readonly SemaphoreSlim asking = new(1);
 
-    static async Task<bool> Put(Question q)
+    static async Task<Allow> Put(Question q)
     {
         var shown = new TaskCompletionSource();
         main.Post(() =>
         {
             Pending = q;
             if (Visible) Chime();
-            else Notices.Ask(App, q.Name, q.From);
+            else Notices.Ask(App, q.Name, q.From, q.CanTrust);
             Changed?.Invoke();
             shown.SetResult();
         });
@@ -136,7 +137,7 @@ static class Hub
         var cleared = new TaskCompletionSource();
         main.Post(() => { Pending = null; Notices.ClearAsk(App); Changed?.Invoke(); cleared.SetResult(); });
         await cleared.Task; // the screen closes this card before the next one opens
-        return done == q.Answer.Task && q.Answer.Task.Result;
+        return done == q.Answer.Task ? q.Answer.Task.Result : Allow.No;
     }
 
     /// <summary>The app's side of a chat, made the first time; null once it has been removed.</summary>

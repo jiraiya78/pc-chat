@@ -9,8 +9,8 @@
     <AssemblyName>PC-Chat.Android</AssemblyName>
     <RootNamespace>PCChat.Droid</RootNamespace>
     <ApplicationId>io.github.jiraiya78.pcchat</ApplicationId>
-    <ApplicationVersion>7</ApplicationVersion>
-    <ApplicationDisplayVersion>1.7.1</ApplicationDisplayVersion>
+    <ApplicationVersion>8</ApplicationVersion>
+    <ApplicationDisplayVersion>1.8.0</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <JavaSdkDirectory Condition="'$(JavaSdkDirectory)' == ''">C:\Program Files\Android\Android Studio\jbr</JavaSdkDirectory>
     <AndroidSdkDirectory Condition="'$(AndroidSdkDirectory)' == ''">$(LOCALAPPDATA)\Android\Sdk</AndroidSdkDirectory>
@@ -22,6 +22,7 @@
     <Compile Include="..\Discovery.cs" />
     <Compile Include="..\Updates.cs" />
     <Compile Include="..\Links.cs" />
+    <Compile Include="..\Trust.cs" />
     <AndroidAsset Include="..\Fonts\*.ttf" Link="Assets\%(Filename).ttf" />
     <AndroidResource Include="..\docs\icon.png" Link="Resources\drawable\appicon.png" />
     <AndroidResource Include="..\docs\banner.png" Link="Resources\drawable-xhdpi\banner.png" />

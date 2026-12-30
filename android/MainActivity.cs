@@ -304,6 +304,25 @@ public sealed class MainActivity : Activity
         sound.SetPadding(0, Dp(6), Dp(10), Dp(6));
         sound.CheckedChange += (_, e) => Settings.Sound = e.IsChecked;
         footer.AddView(Row((auto, Size(Wrap, Wrap)), (sound, After(Size(Wrap, Wrap), 16))));
+        var everyone = new CheckBox(this) { Text = "Auto-accept all", Typeface = ui, TextSize = 13, Checked = Hub.Link?.Trust?.AcceptAll == true };
+        everyone.SetTextColor(muted);
+        everyone.ButtonTintList = ColorStateList.ValueOf(accent);
+        everyone.Background = Ring(surface, 8, null, accent);
+        everyone.SetPadding(0, Dp(6), Dp(10), Dp(6));
+        everyone.CheckedChange += (_, e) =>
+        {
+            if (Hub.Link?.Trust is not { } trust || trust.AcceptAll == e.IsChecked) return;
+            trust.AcceptAll = e.IsChecked;
+            if (e.IsChecked) Say("Any device on your network can now connect and send files without asking.");
+        };
+        var trusted = Label("Trusted devices", 13, accent, strong);
+        trusted.SetPadding(Dp(8), Dp(6), Dp(8), Dp(6));
+        trusted.Focusable = true;
+        trusted.Background = Ring(surface, 8, null, accent);
+        trusted.Click += (_, _) => ShowTrusted();
+        var last = Row((everyone, Size(Wrap, Wrap)), (new View(this), Size(0, 0, 1)), (trusted, Size(Wrap, Wrap)));
+        last.SetGravity(GravityFlags.CenterVertical);
+        footer.AddView(last);
         page.AddView(footer, Size(Fill, Wrap));
 
         // TVs can cut off the edges of the picture.
@@ -399,13 +418,14 @@ public sealed class MainActivity : Activity
 
         if (Hub.Pending is { } q && question == null)
         {
-            question = new AlertDialog.Builder(this)
+            var asked = new AlertDialog.Builder(this)
                 .SetTitle($"{q.Name} wants to connect")!
                 .SetMessage($"From {q.From}. It will be able to send you text and files.")!
-                .SetPositiveButton("Accept", (_, _) => q.Answer.TrySetResult(true))!
-                .SetNegativeButton("Decline", (_, _) => q.Answer.TrySetResult(false))!
-                .SetCancelable(false)!
-                .Show();
+                .SetPositiveButton("Accept", (_, _) => q.Answer.TrySetResult(Allow.Once))!
+                .SetNegativeButton("Decline", (_, _) => q.Answer.TrySetResult(Allow.No))!
+                .SetCancelable(false)!;
+            if (q.CanTrust) asked.SetNeutralButton("Always accept", (_, _) => q.Answer.TrySetResult(Allow.Always));
+            question = asked.Show();
         }
         else if (Hub.Pending == null && question != null)
         {
@@ -415,6 +435,29 @@ public sealed class MainActivity : Activity
     }
 
     void ShowOwnAddress() => own.Text = Hub.OwnAddress;
+
+    /// <summary>The devices accepted without asking; unticking one forgets it.</summary>
+    void ShowTrusted()
+    {
+        if (Hub.Link?.Trust is not { } trust) return;
+        var devices = trust.Devices;
+        var dialog = new AlertDialog.Builder(this).SetTitle("Trusted devices")!;
+        if (devices.Count == 0)
+        {
+            dialog.SetMessage("None yet. When a device asks to connect, choose \"Always accept\". It needs PC-Chat 1.8 or later.")!
+                .SetPositiveButton("Close", (_, _) => { })!.Show();
+            return;
+        }
+        var keep = devices.Select(_ => true).ToArray();
+        dialog.SetMultiChoiceItems(devices.Select(d => d.Name).ToArray(), keep, (_, e) => keep[e.Which] = e.IsChecked)!
+            .SetPositiveButton("Save", (_, _) =>
+            {
+                for (int i = 0; i < devices.Count; i++)
+                    if (!keep[i]) trust.Forget(devices[i].Id);
+            })!
+            .SetNegativeButton("Cancel", (_, _) => { })!
+            .Show();
+    }
 
     void ConnectTyped()
     {
