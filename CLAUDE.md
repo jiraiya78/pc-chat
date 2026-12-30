@@ -94,11 +94,11 @@ README.md       what the app is and how to build it
 - 1.7.1 also: web links in messages are clickable on both apps (PC uses a RichTextBox only for messages with a link). No link has been clicked.
 
 ## Progress (2026-12-30)
-- 1.8.0 (committed, not released or pushed): "Always accept from this device" on the connect request (both apps, and the phone's notification), an "Auto-accept all" switch (PC side bar, phone footer) and a "Trusted devices" list to forget them. Self-test passes (41 checks); PC screenshots checked in both themes. Not tried: anything on a phone, or between real devices. PC exe and release-signed APK are in publish\.
+- 1.8.0 (released 2026-12-30): "Always accept from this device" on the connect request (both apps, and the phone's notification), an "Auto-accept all" switch (PC side bar, phone footer) and a "Trusted devices" list to forget them. Self-test passes (41 checks); PC screenshots checked in both themes. Not tried: anything on a phone, or between real devices. PC exe and release-signed APK are in publish\.
 
 ## Todo
 - [ ] Try 1.8.0 on real devices: always accept (after restarting both), forget, auto-accept all, and the phone's notification button
-- [ ] Release 1.8.0 (exe, APK, website and llms.txt version, sitemap date) when the user asks
+- [x] 2026-12-30: released v1.8.0, website updated
 - [ ] Check the phone cursor stays in the box; releasing 1.7.1 also tests one-click update from 1.7.0
 - [ ] Try the one-click update on a phone
 - [x] 2026-12-29: released v1.7.0; one-click update can first be seen on the release after it
